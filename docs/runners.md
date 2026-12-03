@@ -102,7 +102,8 @@ flowchart LR
 4. A VM é destruída e o ciclo recomeça. A VM leva cerca de 30 segundos para ficar pronta.
 
 O host não confia na VM para saber que acabou: confere no GitHub se o runner ainda existe e destrói a VM quando ele some,
-ou ao passar de 8 horas de vida.
+ou ao passar de 8 horas de vida. Sumir é o GitHub responder 404 três vezes sem um 200 no meio, com cerca de 30 segundos
+entre uma consulta e outra. Erro 5xx, limite de uso ou falta de rede vão para o log do serviço e não contam.
 
 A credencial que pede a configuração fica no host, fora do alcance do job. Os runners não recebem conexão de fora:
 buscam trabalho no GitHub. Nenhuma porta é aberta no host.
