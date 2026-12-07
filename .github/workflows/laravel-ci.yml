@@ -6,7 +6,7 @@
 #     ci:
 #       uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
 #       with:
-#         php-version: "8.6"
+#         php-version: "8.5"
 #
 # As decisões embutidas aqui saíram de bugs reais, não de preferência — os
 # porquês estão comentados passo a passo. Leia antes de mudar qualquer um.
@@ -21,10 +21,10 @@ on:
         type: string
         default: '"ubuntu-latest"'
       php-version:
-        description: 'Versão do PHP. O padrão é a última estável; tem que ser a que o composer.lock exige, não a declarada no composer.json.'
+        description: 'Versão do PHP. O padrão é a última 8.5 (o 8.6 ainda não tem phpredis nem pcov); tem que ser a que o composer.lock exige, não a declarada no composer.json.'
         required: false
         type: string
-        default: '8.6'
+        default: '8.5'
       node-version:
         description: 'Versão do Node. O padrão é a LTS mais recente.'
         required: false

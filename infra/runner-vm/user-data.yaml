@@ -48,18 +48,15 @@ write_files:
     content: |
       #!/bin/bash
       set -euo pipefail
-      # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job. Só a última
-      # estável, que é o padrão do laravel-ci; versão anterior, quem pedir, o setup-php instala no job.
+      # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job. Só a versão
+      # padrão do laravel-ci; outra, quem pedir, o setup-php instala no job. É o 8.5, não o 8.6: em 07/12/2026 o
+      # phpredis e o pcov não compilavam no 8.6, e o PPA não tinha php8.6-redis nem php8.6-pcov.
       add-apt-repository -y ppa:ondrej/php
       apt-get update -qq
-      for v in 8.6; do
-        apt-get install -y -qq --no-install-recommends \
-          php$v-cli php$v-common php$v-curl php$v-mbstring php$v-xml php$v-zip php$v-mysql php$v-pgsql \
-          php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd
-        # A extensão redis chega ao PPA depois de um PHP novo (php8.6-redis faltava em 07/12/2026). Obrigatória, ela
-        # derrubaria a montagem da imagem-base inteira; sem ela, o job que precisa pede ao setup-php (`php-extensions`).
-        apt-get install -y -qq --no-install-recommends php$v-redis || echo "aviso: sem php$v-redis no PPA"
-      done
+      v=8.5
+      apt-get install -y -qq --no-install-recommends \
+        php$v-cli php$v-common php$v-curl php$v-mbstring php$v-xml php$v-zip php$v-mysql php$v-pgsql \
+        php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd php$v-redis php$v-pcov
       systemctl enable --now docker
       # Imagens de serviço comuns: sem isto, cada job baixa de novo e bate no limite de downloads do Docker Hub.
       for img in mysql:26.10 pgvector/pgvector:pg19 alpine:3.25; do

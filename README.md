@@ -157,7 +157,7 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Camada | Tecnologia | Versão |
 |---|---|---|
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
-| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.6` por padrão (entrada `php-version`), já instalado no runner próprio |
+| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.5` por padrão (entrada `php-version`), já instalado no runner próprio |
 | Node.js | `actions/setup-node` | `@v7`; Node `26` (LTS mais recente) por padrão |
 | Banco de testes | sqlite ou serviço `mysql` | MySQL `26.10` (innovation mais recente) por padrão |
 | Checkout | `actions/checkout` | `@v7` (laravel-ci) · `v7.0.1` por SHA (publish-image) |
@@ -218,7 +218,7 @@ jobs:
   ci:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
-      php-version: "8.6"
+      php-version: "8.5"
 ```
 
 Com todas as entradas declaradas, nos valores padrão (nenhuma é obrigatória):
@@ -228,7 +228,7 @@ jobs:
   ci:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
-      php-version: "8.6"
+      php-version: "8.5"
       node-version: "26"
       working-directory: "."
       php-extensions: ""
@@ -248,7 +248,7 @@ jobs:
 | Entrada | Tipo | Padrão | O que faz |
 |---|---|---|---|
 | `runs-on` | string | `"ubuntu-latest"` | Onde rodar, em JSON. Runner próprio: `'["self-hosted","evocode-linux"]'`. O padrão usa minutos pagos do GitHub. |
-| `php-version` | string | `8.6` | Versão do PHP. O padrão é a última estável; tem que ser a que o `composer.lock` exige, não a declarada no `composer.json`. |
+| `php-version` | string | `8.5` | Versão do PHP. O padrão é a última 8.5 (o 8.6 ainda não tem phpredis nem pcov); tem que ser a que o `composer.lock` exige, não a declarada no `composer.json`. |
 | `node-version` | string | `26` | Versão do Node. O padrão é a LTS mais recente. |
 | `working-directory` | string | `.` | Diretório do Laravel, quando ele não fica na raiz do repositório. |
 | `php-extensions` | string | vazio | Extensões extras do PHP, separadas por vírgula. |

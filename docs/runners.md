@@ -26,7 +26,7 @@ jobs:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
       runs-on: '["self-hosted","evocode-linux"]'
-      php-version: "8.6"
+      php-version: "8.5"
 ```
 
 Sem essa entrada, o job pede `ubuntu-latest`. Se os runners hospedados estiverem desligados na organização, ele fica
@@ -34,9 +34,9 @@ em `queued`, sem falhar.
 
 ### O que muda em relação ao `ubuntu-latest`
 
-- **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.6 já instalado (ainda
-  sem a extensão `redis`, que o PPA não publicou; peça em `php-extensions`). Outra versão do PHP o `setup-php` instala
-  no job. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
+- **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.5 já instalado, com
+  `redis` e `pcov`. Outra versão do PHP o `setup-php` instala no job; o 8.6 ainda não serve, porque o phpredis e o pcov
+  não compilam nele. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
 - **Ubuntu 24.04, não 26.04.** O `ubuntu-latest` do GitHub já é 26.04, mas o PPA `ondrej/php`, de onde vem o PHP
   pré-instalado, ainda não publica para o 26.04 (conferido em 07/12/2026). Sobe quando ele publicar.
 - **Imagens de serviço:** `mysql:26.10`, `pgvector/pgvector:pg19` e `alpine:3.25` já estão na VM. Outras são baixadas a
