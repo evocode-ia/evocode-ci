@@ -14,7 +14,7 @@
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-workflow__call-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 ![Laravel](https://img.shields.io/badge/Laravel-Pint_%C2%B7_PHPStan_%C2%B7_Pest-FF2D20?style=flat-square&logo=laravel&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-26_%28padr%C3%A3o%29-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-9.7_%28padr%C3%A3o%29-4479A1?style=flat-square&logo=mysql&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-26.10_%28padr%C3%A3o%29-4479A1?style=flat-square&logo=mysql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker_Hub-publish-2496ED?style=flat-square&logo=docker&logoColor=white)
 
 [Runners próprios](docs/runners.md) · [Arquitetura](#arquitetura) · [Começando](#começando) · [Uso](#uso) · [Workflows](.github/workflows)
@@ -159,7 +159,7 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
 | PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.6` por padrão (entrada `php-version`), já instalado no runner próprio |
 | Node.js | `actions/setup-node` | `@v7`; Node `26` (LTS mais recente) por padrão |
-| Banco de testes | sqlite ou serviço `mysql` | MySQL `9.7` (LTS mais recente) por padrão |
+| Banco de testes | sqlite ou serviço `mysql` | MySQL `26.10` (innovation mais recente) por padrão |
 | Checkout | `actions/checkout` | `@v7` (laravel-ci) · `v7.0.1` por SHA (publish-image) |
 | Build de imagem | `docker/setup-buildx-action` · `docker/login-action` · `docker/build-push-action` | `v4.4.1` · `v4.8.0` · `v7.4.0` (por SHA) |
 | Descrição no Docker Hub | `peter-evans/dockerhub-description` | `v5.0.0` (por SHA) |
@@ -241,7 +241,7 @@ jobs:
       coverage-min: 0
       sqlite-file: true
       mysql: false
-      mysql-version: "9.7"
+      mysql-version: "26.10"
       mysql-database: "testing"
 ```
 
@@ -261,7 +261,7 @@ jobs:
 | `coverage-min` | number | `0` | Piso de cobertura. O PR falha se cair abaixo dele. Sobe por catraca: nunca desce. |
 | `sqlite-file` | boolean | `true` | Cria `database/database.sqlite` antes dos testes. |
 | `mysql` | boolean | `false` | Sobe um MySQL de serviço para a suíte, em vez de sqlite. |
-| `mysql-version` | string | `9.7` | Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente. |
+| `mysql-version` | string | `26.10` | Tag da imagem do MySQL de serviço. O padrão é a innovation release mais recente, que troca a cada trimestre. |
 | `mysql-database` | string | `testing` | Nome do banco criado no serviço. Tem que bater com o `DB_DATABASE` do `phpunit.xml`. |
 
 ### `publish-image.yml`

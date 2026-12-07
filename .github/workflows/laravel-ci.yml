@@ -91,10 +91,10 @@ on:
         type: boolean
         default: false
       mysql-version:
-        description: 'Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente.'
+        description: 'Tag da imagem do MySQL de serviço. O padrão é a innovation release mais recente, que troca a cada trimestre.'
         required: false
         type: string
-        default: '9.7'
+        default: '26.10'
       mysql-database:
         description: 'Nome do banco criado no serviço. Tem que bater com o DB_DATABASE do phpunit.xml.'
         required: false

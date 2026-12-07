@@ -39,7 +39,7 @@ em `queued`, sem falhar.
   no job. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
 - **Ubuntu 24.04, não 26.04.** O `ubuntu-latest` do GitHub já é 26.04, mas o PPA `ondrej/php`, de onde vem o PHP
   pré-instalado, ainda não publica para o 26.04 (conferido em 07/12/2026). Sobe quando ele publicar.
-- **Imagens de serviço:** `mysql:9.7`, `percona/percona-server:9.7`, `pgvector/pgvector:pg19` e `alpine:3.25` já estão
+- **Imagens de serviço:** `mysql:26.10`, `percona/percona-server:9.7`, `pgvector/pgvector:pg19` e `alpine:3.25` já estão
   na VM. Outras são baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a
   imagem em `infra/runner-vm/user-data.yaml` e refaça a imagem-base.
 - **O cache do GitHub é lento aqui.** O download medido foi de 0,8 MB/s, e às vezes trava; a espera tem limite de 3
