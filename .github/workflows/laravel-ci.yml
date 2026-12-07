@@ -25,7 +25,7 @@ on:
         required: true
         type: string
       node-version:
-        description: 'Versão do Node.'
+        description: 'Versão do Node. O padrão fica no 24 até os consumidores declararem a versão; 26 é a LTS mais recente.'
         required: false
         type: string
         default: '24'
@@ -117,7 +117,7 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # O gate de baseline compara com o alvo do PR; precisa do histórico.
           fetch-depth: 0
@@ -163,7 +163,7 @@ jobs:
           if [ "$atual" -lt "$base" ]; then
             echo "::notice::Baseline encolheu $((base - atual)) erros. 👏"
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ inputs.frontend-lint || inputs.frontend-types }}
         with:
           node-version: ${{ inputs.node-version }}
@@ -195,7 +195,7 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ inputs.php-version }}
@@ -205,7 +205,7 @@ jobs:
           # que o xdebug, que fica proibido justamente por ser caro e por
           # mascarar recursão real.
           coverage: ${{ inputs.coverage && 'pcov' || 'none' }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ inputs.frontend }}
         with:
           node-version: ${{ inputs.node-version }}
@@ -267,7 +267,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ inputs.php-version }}
@@ -277,7 +277,7 @@ jobs:
           # que o xdebug, que fica proibido justamente por ser caro e por
           # mascarar recursão real.
           coverage: ${{ inputs.coverage && 'pcov' || 'none' }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ inputs.frontend }}
         with:
           node-version: ${{ inputs.node-version }}

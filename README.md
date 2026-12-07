@@ -157,11 +157,11 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Camada | Tecnologia | Versão |
 |---|---|---|
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
-| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; versão do PHP vem da entrada `php-version` |
-| Node.js | `actions/setup-node` | `@v4`; Node `24` por padrão |
+| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; versão do PHP vem da entrada `php-version` (8.3 a 8.6 já instalados no runner próprio) |
+| Node.js | `actions/setup-node` | `@v7`; Node `24` por padrão, `26` (LTS mais recente) pela entrada `node-version` |
 | Banco de testes | sqlite ou serviço `mysql` | MySQL `8.4` por padrão |
-| Checkout | `actions/checkout` | `@v5` (laravel-ci) · `v4.4.0` por SHA (publish-image) |
-| Build de imagem | `docker/setup-buildx-action` · `docker/login-action` · `docker/build-push-action` | `v4.3.0` · `v4.6.0` · `v7.3.0` (por SHA) |
+| Checkout | `actions/checkout` | `@v7` (laravel-ci) · `v7.0.1` por SHA (publish-image) |
+| Build de imagem | `docker/setup-buildx-action` · `docker/login-action` · `docker/build-push-action` | `v4.4.1` · `v4.8.0` · `v7.4.0` (por SHA) |
 | Descrição no Docker Hub | `peter-evans/dockerhub-description` | `v5.0.0` (por SHA) |
 | Ferramentas do projeto consumidor | Pint, PHPStan, Pest (`php artisan test`), Ziggy, Vite | as do próprio projeto |
 
@@ -249,7 +249,7 @@ jobs:
 |---|---|---|---|
 | `runs-on` | string | `"ubuntu-latest"` | Onde rodar, em JSON. Runner próprio: `'["self-hosted","evocode-linux"]'`. O padrão usa minutos pagos do GitHub. |
 | `php-version` | string | — (obrigatória) | Versão do PHP. Use a que o `composer.lock` exige, não a declarada no `composer.json`. |
-| `node-version` | string | `24` | Versão do Node. |
+| `node-version` | string | `24` | Versão do Node. O padrão fica no 24 até os consumidores declararem a versão; 26 é a LTS mais recente. |
 | `working-directory` | string | `.` | Diretório do Laravel, quando ele não fica na raiz do repositório. |
 | `php-extensions` | string | vazio | Extensões extras do PHP, separadas por vírgula. |
 | `phpstan` | boolean | `true` | Roda o PHPStan no job de qualidade. |
