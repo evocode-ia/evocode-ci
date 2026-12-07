@@ -6,7 +6,7 @@
 #     ci:
 #       uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
 #       with:
-#         php-version: "8.4"
+#         php-version: "8.6"
 #
 # As decisões embutidas aqui saíram de bugs reais, não de preferência — os
 # porquês estão comentados passo a passo. Leia antes de mudar qualquer um.
@@ -25,10 +25,10 @@ on:
         required: true
         type: string
       node-version:
-        description: 'Versão do Node. O padrão fica no 24 até os consumidores declararem a versão; 26 é a LTS mais recente.'
+        description: 'Versão do Node. O padrão é a LTS mais recente (26); a 24 segue disponível pela entrada.'
         required: false
         type: string
-        default: '24'
+        default: '26'
       working-directory:
         description: 'Diretório do Laravel, quando ele não fica na raiz do repositório.'
         required: false
@@ -90,10 +90,10 @@ on:
         type: boolean
         default: false
       mysql-version:
-        description: 'Tag da imagem do MySQL de serviço.'
+        description: 'Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente (9.7); projeto com produção em 8.4 declara "8.4".'
         required: false
         type: string
-        default: '8.4'
+        default: '9.7'
       mysql-database:
         description: 'Nome do banco criado no serviço. Tem que bater com o DB_DATABASE do phpunit.xml.'
         required: false
