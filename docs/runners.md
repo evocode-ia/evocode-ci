@@ -34,14 +34,14 @@ em `queued`, sem falhar.
 
 ### O que muda em relação ao `ubuntu-latest`
 
-- **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.3, 8.4, 8.5 e 8.6 já
-  instalados (o 8.6 ainda sem a extensão `redis`, que o PPA não publicou; peça em `php-extensions`). O resto vem
-  pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
-- **Ubuntu 24.04, não 26.04.** O `ubuntu-latest` do GitHub já é 26.04, mas o PPA `ondrej/php`, de onde vêm os PHP
-  pré-instalados, ainda não publica para o 26.04 (conferido em 07/12/2026). Sobe quando ele publicar.
-- **Imagens de serviço:** `mysql` 8.4 e 9.7, `percona/percona-server` 8.4 e 9.7, `pgvector/pgvector` pg16 e pg19 e
-  `alpine` 3.24 e 3.25 já estão na VM. Outras são baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a imagem em
-  `infra/runner-vm/user-data.yaml` e refaça a imagem-base.
+- **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.6 já instalado (ainda
+  sem a extensão `redis`, que o PPA não publicou; peça em `php-extensions`). Outra versão do PHP o `setup-php` instala
+  no job. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
+- **Ubuntu 24.04, não 26.04.** O `ubuntu-latest` do GitHub já é 26.04, mas o PPA `ondrej/php`, de onde vem o PHP
+  pré-instalado, ainda não publica para o 26.04 (conferido em 07/12/2026). Sobe quando ele publicar.
+- **Imagens de serviço:** `mysql:9.7`, `percona/percona-server:9.7`, `pgvector/pgvector:pg19` e `alpine:3.25` já estão
+  na VM. Outras são baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a
+  imagem em `infra/runner-vm/user-data.yaml` e refaça a imagem-base.
 - **O cache do GitHub é lento aqui.** O download medido foi de 0,8 MB/s, e às vezes trava; a espera tem limite de 3
   minutos, e depois o job segue sem cache.
 - **Falta algo?** Instale no próprio job ou peça para adicionar à imagem-base.

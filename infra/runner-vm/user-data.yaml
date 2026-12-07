@@ -48,10 +48,11 @@ write_files:
     content: |
       #!/bin/bash
       set -euo pipefail
-      # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job.
+      # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job. Só a última
+      # estável, que é o padrão do laravel-ci; versão anterior, quem pedir, o setup-php instala no job.
       add-apt-repository -y ppa:ondrej/php
       apt-get update -qq
-      for v in 8.3 8.4 8.5 8.6; do
+      for v in 8.6; do
         apt-get install -y -qq --no-install-recommends \
           php$v-cli php$v-common php$v-curl php$v-mbstring php$v-xml php$v-zip php$v-mysql php$v-pgsql \
           php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd
@@ -61,8 +62,7 @@ write_files:
       done
       systemctl enable --now docker
       # Imagens de serviço comuns: sem isto, cada job baixa de novo e bate no limite de downloads do Docker Hub.
-      for img in mysql:8.4 mysql:9.7 percona/percona-server:8.4 percona/percona-server:9.7 \
-        pgvector/pgvector:pg16 pgvector/pgvector:pg19 alpine:3.24 alpine:3.25; do
+      for img in mysql:9.7 percona/percona-server:9.7 pgvector/pgvector:pg19 alpine:3.25; do
         docker pull -q "$img" || echo "aviso: não baixei $img"
       done
       install -d -o runner -g runner /opt/actions-runner/r1 /opt/hostedtoolcache
