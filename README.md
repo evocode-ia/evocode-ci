@@ -157,8 +157,8 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Camada | Tecnologia | Versão |
 |---|---|---|
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
-| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; versão do PHP vem da entrada `php-version` (8.3 a 8.6 já instalados no runner próprio) |
-| Node.js | `actions/setup-node` | `@v7`; Node `26` (LTS mais recente) por padrão, `24` pela entrada `node-version` |
+| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.6` por padrão (entrada `php-version`), já instalado no runner próprio |
+| Node.js | `actions/setup-node` | `@v7`; Node `26` (LTS mais recente) por padrão |
 | Banco de testes | sqlite ou serviço `mysql` | MySQL `9.7` (LTS mais recente) por padrão |
 | Checkout | `actions/checkout` | `@v7` (laravel-ci) · `v7.0.1` por SHA (publish-image) |
 | Build de imagem | `docker/setup-buildx-action` · `docker/login-action` · `docker/build-push-action` | `v4.4.1` · `v4.8.0` · `v7.4.0` (por SHA) |
@@ -221,14 +221,14 @@ jobs:
       php-version: "8.6"
 ```
 
-Com todas as entradas declaradas, nos valores padrão (só `php-version` é obrigatória):
+Com todas as entradas declaradas, nos valores padrão (nenhuma é obrigatória):
 
 ```yaml
 jobs:
   ci:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
-      php-version: "8.6"        # obrigatória
+      php-version: "8.6"
       node-version: "26"
       working-directory: "."
       php-extensions: ""
@@ -248,8 +248,8 @@ jobs:
 | Entrada | Tipo | Padrão | O que faz |
 |---|---|---|---|
 | `runs-on` | string | `"ubuntu-latest"` | Onde rodar, em JSON. Runner próprio: `'["self-hosted","evocode-linux"]'`. O padrão usa minutos pagos do GitHub. |
-| `php-version` | string | — (obrigatória) | Versão do PHP. Use a que o `composer.lock` exige, não a declarada no `composer.json`. |
-| `node-version` | string | `26` | Versão do Node. O padrão é a LTS mais recente; a 24 segue disponível pela entrada. |
+| `php-version` | string | `8.6` | Versão do PHP. O padrão é a última estável; tem que ser a que o `composer.lock` exige, não a declarada no `composer.json`. |
+| `node-version` | string | `26` | Versão do Node. O padrão é a LTS mais recente. |
 | `working-directory` | string | `.` | Diretório do Laravel, quando ele não fica na raiz do repositório. |
 | `php-extensions` | string | vazio | Extensões extras do PHP, separadas por vírgula. |
 | `phpstan` | boolean | `true` | Roda o PHPStan no job de qualidade. |
@@ -261,7 +261,7 @@ jobs:
 | `coverage-min` | number | `0` | Piso de cobertura. O PR falha se cair abaixo dele. Sobe por catraca: nunca desce. |
 | `sqlite-file` | boolean | `true` | Cria `database/database.sqlite` antes dos testes. |
 | `mysql` | boolean | `false` | Sobe um MySQL de serviço para a suíte, em vez de sqlite. |
-| `mysql-version` | string | `9.7` | Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente; projeto com produção em 8.4 declara `"8.4"`. |
+| `mysql-version` | string | `9.7` | Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente. |
 | `mysql-database` | string | `testing` | Nome do banco criado no serviço. Tem que bater com o `DB_DATABASE` do `phpunit.xml`. |
 
 ### `publish-image.yml`

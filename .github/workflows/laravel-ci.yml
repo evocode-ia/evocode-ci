@@ -21,11 +21,12 @@ on:
         type: string
         default: '"ubuntu-latest"'
       php-version:
-        description: 'Versão do PHP. Tem que ser a que o composer.lock exige, não a declarada no composer.json.'
-        required: true
+        description: 'Versão do PHP. O padrão é a última estável; tem que ser a que o composer.lock exige, não a declarada no composer.json.'
+        required: false
         type: string
+        default: '8.6'
       node-version:
-        description: 'Versão do Node. O padrão é a LTS mais recente (26); a 24 segue disponível pela entrada.'
+        description: 'Versão do Node. O padrão é a LTS mais recente.'
         required: false
         type: string
         default: '26'
@@ -90,7 +91,7 @@ on:
         type: boolean
         default: false
       mysql-version:
-        description: 'Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente (9.7); projeto com produção em 8.4 declara "8.4".'
+        description: 'Tag da imagem do MySQL de serviço. O padrão é a LTS mais recente.'
         required: false
         type: string
         default: '9.7'
