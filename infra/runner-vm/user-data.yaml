@@ -61,7 +61,8 @@ write_files:
       done
       systemctl enable --now docker
       # Imagens de serviço comuns: sem isto, cada job baixa de novo e bate no limite de downloads do Docker Hub.
-      for img in mysql:8.4 percona/percona-server:8.4 pgvector/pgvector:pg16 alpine:3.24 alpine:3.25; do
+      for img in mysql:8.4 mysql:9.7 percona/percona-server:8.4 percona/percona-server:9.7 \
+        pgvector/pgvector:pg16 pgvector/pgvector:pg19 alpine:3.24 alpine:3.25; do
         docker pull -q "$img" || echo "aviso: não baixei $img"
       done
       install -d -o runner -g runner /opt/actions-runner/r1 /opt/hostedtoolcache
