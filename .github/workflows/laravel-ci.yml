@@ -75,7 +75,7 @@ on:
         type: number
         default: 0
       baseline-gate:
-        description: 'Falha o PR se o phpstan-baseline.neon crescer em relação à branch alvo.'
+        description: 'Falha se o phpstan-baseline.neon crescer: no PR, contra a branch alvo; na tag vX.Y.Z, contra a tag anterior; no disparo manual, contra a branch padrão.'
         required: false
         type: boolean
         default: true
@@ -119,7 +119,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # O gate de baseline compara com o alvo do PR; precisa do histórico.
+          # O gate de baseline compara com o alvo do PR ou com a tag anterior;
+          # precisa do histórico e das tags.
           fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
@@ -137,8 +138,20 @@ jobs:
         run: vendor/bin/phpstan analyse --memory-limit=1G --no-progress
       # "O baseline só encolhe" só é regra se alguém verificar. Sem isto, basta
       # regenerar o arquivo para esconder erro novo — e ninguém percebe.
+      #
+      # Compara com o ponto anterior de cada gatilho. Até 08/12/2026 o passo só
+      # existia em pull_request; desde então a CI da casa roda na tag de versão
+      # (`v*`) e a pedido, e sem isto o gate ficaria declarado e sem efeito:
+      #   - pull_request: a branch alvo do PR;
+      #   - tag vX.Y.Z:   a tag de versão anterior (a primeira versão passa);
+      #   - outro caso:   a branch padrão do repositório.
       - name: Baseline não pode crescer
-        if: ${{ inputs.phpstan && inputs.baseline-gate && github.event_name == 'pull_request' }}
+        if: ${{ inputs.phpstan && inputs.baseline-gate }}
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          PADRAO: ${{ github.event.repository.default_branch }}
+          CAMINHO: ${{ inputs.working-directory }}
         run: |
           arquivo="phpstan-baseline.neon"
           if [ ! -f "$arquivo" ]; then
@@ -147,15 +160,26 @@ jobs:
           fi
           soma() { awk '/count:/{s+=$2} END{print s+0}'; }
           atual=$(soma < "$arquivo")
-          caminho="${{ inputs.working-directory }}"
-          [ "$caminho" = "." ] && alvo="$arquivo" || alvo="$caminho/$arquivo"
-          if ! git cat-file -e "origin/${{ github.base_ref }}:$alvo" 2>/dev/null; then
-            echo "A branch alvo ainda não tem baseline — este PR está adotando um. Liberado."
+          [ "$CAMINHO" = "." ] && alvo="$arquivo" || alvo="$CAMINHO/$arquivo"
+          if [ "$EVENTO" = "pull_request" ]; then
+            ref="origin/$BASE_REF"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            # Só tag de versão completa: o alias de maior (v1) de workflow compartilhado anda.
+            ref=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "${GITHUB_SHA}^" 2>/dev/null || true)
+            if [ -z "$ref" ]; then
+              echo "Primeira versão: não há tag anterior para comparar. Liberado."
+              exit 0
+            fi
+          else
+            ref="origin/$PADRAO"
+          fi
+          if ! git cat-file -e "$ref:$alvo" 2>/dev/null; then
+            echo "$ref ainda não tem baseline — esta mudança está adotando um. Liberado."
             exit 0
           fi
-          base=$(git show "origin/${{ github.base_ref }}:$alvo" | soma)
-          echo "baseline na ${{ github.base_ref }}: $base"
-          echo "baseline neste PR:      $atual"
+          base=$(git show "$ref:$alvo" | soma)
+          echo "baseline em $ref: $base"
+          echo "baseline agora:   $atual"
           if [ "$atual" -gt "$base" ]; then
             echo "::error::O baseline cresceu de $base para $atual. Corrija o erro novo em vez de congelá-lo."
             exit 1
