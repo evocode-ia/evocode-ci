@@ -123,6 +123,14 @@ jobs:
           # precisa do histórico e das tags.
           fetch-depth: 0
       - uses: shivammathur/setup-php@v2
+        env:
+          # Sobe o PHP pré-instalado para o último patch da versão pedida. A VM do
+          # runner próprio já traz o PHP do ppa:ondrej/php, congelado no patch do
+          # dia em que a imagem foi feita, e o setup-php não atualiza versão
+          # pré-instalada sem esta variável. Projeto que exige o patch novo no
+          # composer.json (`^8.5.13`) quebrava no `composer install` com "You are
+          # running 8.5.12" (evocode-kairo, tag v1.2.0, 08/12/2026).
+          update: true
         with:
           php-version: ${{ inputs.php-version }}
           extensions: ${{ inputs.php-extensions }}
@@ -221,6 +229,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
+        env:
+          update: true # ver o job de qualidade
         with:
           php-version: ${{ inputs.php-version }}
           extensions: ${{ inputs.php-extensions }}
@@ -293,6 +303,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
+        env:
+          update: true # ver o job de qualidade
         with:
           php-version: ${{ inputs.php-version }}
           extensions: ${{ inputs.php-extensions }}
