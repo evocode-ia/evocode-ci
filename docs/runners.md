@@ -39,8 +39,9 @@ em `queued`, sem falhar.
   não compilam nele. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
 - **Ubuntu 24.04, não 26.04.** O `ubuntu-latest` do GitHub já é 26.04, mas o PPA `ondrej/php`, de onde vem o PHP
   pré-instalado, ainda não publica para o 26.04 (conferido em 07/12/2026). Sobe quando ele publicar.
-- **Imagens de serviço:** `mysql:26.10`, `pgvector/pgvector:pg19` e `alpine:3.25` já estão na VM. Outras são baixadas a
-  cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a imagem em
+- **Imagens de serviço:** `mysql:26.10`, `pgvector/pgvector:1.0.0-pg19-trixie` (fixada por digest) e `alpine:3.25` já
+  estão na VM. O job só aproveita a imagem se pedir exatamente essa tag; `pgvector/pgvector:pg19` baixa de novo. Outras
+  são baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a imagem em
   `infra/runner-vm/user-data.yaml` e refaça a imagem-base. Percona saiu da casa: o banco MySQL é o `mysql` oficial.
 - **O cache do GitHub é lento aqui.** O download medido foi de 0,8 MB/s, e às vezes trava; a espera tem limite de 3
   minutos, e depois o job segue sem cache.

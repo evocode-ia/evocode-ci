@@ -59,8 +59,14 @@ write_files:
         php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd php$v-redis php$v-pcov
       systemctl enable --now docker
       # Imagens de serviço comuns: sem isto, cada job baixa de novo e bate no limite de downloads do Docker Hub.
-      for img in mysql:26.10 pgvector/pgvector:pg19 alpine:3.25; do
-        docker pull -q "$img" || echo "aviso: não baixei $img"
+      # Com digest, o pull é por ele e a tag volta depois: pull por digest não grava tag, e o job pede pela tag.
+      for img in mysql:26.10 alpine:3.25 \
+        pgvector/pgvector:1.0.0-pg19-trixie@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837; do
+        if docker pull -q "$img"; then
+          case $img in *@*) docker tag "${img%%:*}@${img#*@}" "${img%@*}" || echo "aviso: não marquei $img" ;; esac
+        else
+          echo "aviso: não baixei $img"
+        fi
       done
       install -d -o runner -g runner /opt/actions-runner/r1 /opt/hostedtoolcache
       curl -fsSL -o /tmp/r.tgz "https://github.com/actions/runner/releases/download/v@RUNNER_VERSAO@/actions-runner-linux-x64-@RUNNER_VERSAO@.tar.gz"
