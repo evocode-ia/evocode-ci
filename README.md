@@ -57,6 +57,33 @@ endereço interno, só passos de build.
 Os jobs podem rodar em máquinas nossas, em VMs descartáveis, sem consumir minutos do GitHub. Como usar, como funciona,
 devs externos e troca de servidor: **[docs/runners.md](docs/runners.md)**.
 
+## GitLab CI (componentes)
+
+Desde 09/12/2026 a fonte da verdade é o GitLab próprio (`gitlab.evocode.cloud`, projeto
+`evocode-ia/plataforma/ci-templates`), e o GitHub é espelho. Os mesmos dois fluxos existem como
+**componentes de CI/CD** do GitLab, em `templates/`, com as mesmas entradas e os mesmos gates:
+
+| Componente | Porte de | O que muda |
+|---|---|---|
+| [`laravel-ci`](templates/laravel-ci.yml) | `laravel-ci.yml` | Roda na imagem de CI `php:<php>-node<node>` deste projeto, sem `setup-php` por job; MySQL por `services` |
+| [`publish-image`](templates/publish-image.yml) | `publish-image.yml` | BuildKit rootless (o runner não tem privileged nem Docker); cache no registry do GitLab; `tags` aceita `$SHA7` e variáveis |
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/laravel-ci@1.0.0
+    inputs:
+      php-version: "8.5"
+      node-version: "26"
+```
+
+As imagens que os componentes usam são construídas pelo `.gitlab-ci.yml` deste projeto, a partir de
+`images/`: `php:{8.4,8.5}-node{22,24,26}` e `builder:latest`, no registry da instância. Rebuild no
+`main` e por agendamento semanal. O job token dos projetos do grupo `evocode-ia` tem acesso liberado
+a este projeto, o que permite baixar as imagens. Versões são tags SemVer sem `v` (`1.0.0`), as que o
+`include: component` aceita.
+
+Os workflows do Actions continuam neste repositório para quem ainda chama `uses:` pelo GitHub.
+
 ## Destaques
 
 - **Uma pipeline, vários repositórios**: o projeto consumidor declara só a versão do PHP e o que
