@@ -82,6 +82,9 @@ spec:
 
 "$[[ inputs.name ]]":
   stage: $[[ inputs.stage ]]
+  # Runner só de build (seccomp/AppArmor liberados para o BuildKit rootless
+  # criar namespace de usuário); os testes ficam no runner geral.
+  tags: [docker-build]
   image:
     name: $[[ inputs.builder-image ]]
     entrypoint: [""]
