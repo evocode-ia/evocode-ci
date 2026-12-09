@@ -1,0 +1,207 @@
+# Publicação de imagem — componente de CI/CD do GitLab.
+#
+# Porte do `.github/workflows/publish-image.yml` deste repositório. As duas
+# decisões de lá valem aqui (ver o comentário no topo daquele arquivo):
+#   1. o nome de usuário do Docker Hub NÃO é segredo: vem da variável comum
+#      DOCKERHUB_USERNAME; só o DOCKERHUB_TOKEN é variável mascarada;
+#   2. validar FORMATO, não presença: pré-voo contra auth.docker.io antes do
+#      build, com o código HTTP legível.
+#
+# O que muda em relação ao Actions:
+#   - build com BuildKit rootless (`buildctl-daemonless.sh`): o runner da casa
+#     é docker com privileged=false, sem daemon Docker no job;
+#   - cache no registry do GitLab (`<projeto>/buildcache:<cache-scope>`) em vez
+#     do `type=gha`; o escopo continua isolado por imagem;
+#   - `tags` e `build-args` aceitam variáveis, resolvidas no início do job:
+#     as de CI (`$CI_COMMIT_TAG`), as de dotenv de um job anterior e `$SHA7`
+#     (os 7 primeiros caracteres do commit, o formato `sha-<7>` que os deploys
+#     validam — o `$CI_COMMIT_SHORT_SHA` do GitLab tem 8).
+#
+# Uso:
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/publish-image@1.0.0
+#       inputs:
+#         tags: $DOCKERHUB_USERNAME/kairo:latest $DOCKERHUB_USERNAME/kairo:sha-$SHA7
+#         cache-scope: kairo
+#
+#   publish-image:          # mesmo nome: o projeto acrescenta rules e needs
+#     rules:
+#       - if: $CI_COMMIT_TAG =~ /^v/
+#     needs: [testes]
+#
+# Quem publica no Docker Hub precisa de DOCKERHUB_USERNAME (variável comum) e
+# DOCKERHUB_TOKEN (mascarada e protegida): a publicação só roda em branch ou
+# tag protegida.
+spec:
+  inputs:
+    name:
+      description: Nome do job. Mude quando o projeto publica mais de uma imagem.
+      default: publish-image
+    stage:
+      default: deploy
+    registry:
+      description: "`docker.io` (padrão) ou `gitlab` (registry desta instância, com o token do job)."
+      default: docker.io
+      options: [docker.io, gitlab]
+    tags:
+      description: Tags completas (`repo:tag`), separadas por espaço, vírgula ou linha. Aceita variáveis (ver o topo).
+    username:
+      description: Usuário do Docker Hub. NÃO é segredo.
+      default: $DOCKERHUB_USERNAME
+    context:
+      default: "."
+    file:
+      default: ./Dockerfile
+    platforms:
+      description: Declarado, não herdado do runner — os nós de produção são amd64.
+      default: linux/amd64
+    target:
+      description: Estágio do Dockerfile, quando multi-stage.
+      default: ""
+    build-args:
+      description: "`NOME=valor`, um por linha (ou separados por espaço). Aceita variáveis. Nunca segredo: fica no histórico da imagem."
+      default: ""
+    description-repository:
+      description: "`namespace/repo` cuja descrição no Docker Hub é atualizada a partir do README. Vazio desliga."
+      default: ""
+    short-description:
+      default: ""
+    readme-filepath:
+      default: ./README.md
+    cache-scope:
+      description: Escopo próprio do cache; o job só lê o que ele mesmo escreveu.
+      default: publish-image
+    timeout:
+      description: Teto do job (imagem com camadas de gigabytes pede mais).
+      default: 45m
+    builder-image:
+      description: Imagem do BuildKit rootless com curl e jq, publicada por este projeto.
+      default: $CI_REGISTRY/evocode-ia/plataforma/ci-templates/builder:latest
+---
+
+"$[[ inputs.name ]]":
+  stage: $[[ inputs.stage ]]
+  # Runner só de build (seccomp/AppArmor liberados para o BuildKit rootless
+  # criar namespace de usuário); os testes ficam no runner geral.
+  tags: [docker-build]
+  image:
+    name: $[[ inputs.builder-image ]]
+    entrypoint: [""]
+  timeout: $[[ inputs.timeout ]]
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+    PUBLISH_REGISTRY: $[[ inputs.registry ]]
+    PUBLISH_USERNAME: $[[ inputs.username ]]
+    PUBLISH_CONTEXT: $[[ inputs.context ]]
+    PUBLISH_FILE: $[[ inputs.file ]]
+    PUBLISH_PLATFORMS: $[[ inputs.platforms ]]
+    PUBLISH_TARGET: $[[ inputs.target ]]
+    PUBLISH_CACHE_SCOPE: $[[ inputs.cache-scope ]]
+    PUBLISH_DESCRIPTION_REPOSITORY: $[[ inputs.description-repository ]]
+    PUBLISH_SHORT_DESCRIPTION: $[[ inputs.short-description ]]
+    PUBLISH_README: $[[ inputs.readme-filepath ]]
+    # Sem expansão pelo GitLab: as variáveis destes dois são resolvidas no
+    # script, depois de $SHA7 existir.
+    PUBLISH_TAGS:
+      value: $[[ inputs.tags ]]
+      expand: false
+    PUBLISH_BUILD_ARGS:
+      value: $[[ inputs.build-args ]]
+      expand: false
+  script:
+    - |
+      set -euo pipefail
+      export SHA7="$(printf '%.7s' "$CI_COMMIT_SHA")"
+      tags="$(printf '%s' "$PUBLISH_TAGS" | envsubst | tr ',' ' ' | tr -s '[:space:]' '\n' | sed '/^$/d')"
+      build_args="$(printf '%s' "$PUBLISH_BUILD_ARGS" | envsubst | tr -s '[:space:]' '\n' | sed '/^$/d')"
+
+      case "$PUBLISH_REGISTRY" in
+        docker.io) esperado=docker.io ;;
+        gitlab)    esperado="$CI_REGISTRY" ;;
+      esac
+
+      if [ "$PUBLISH_REGISTRY" != docker.io ] && [ -n "$PUBLISH_DESCRIPTION_REPOSITORY" ]; then
+        echo "description-repository atualiza a descrição no Docker Hub e só vale com registry docker.io."; exit 1
+      fi
+
+      # Login num registry e tag apontando para outro termina em "denied" no
+      # push, sem dizer que o destino estava errado. Aqui o erro nomeia a tag.
+      [ -z "$tags" ] && { echo "\`tags\` veio vazio — não há o que publicar."; exit 1; }
+      invalido=0
+      for tag in $tags; do
+        primeiro="${tag%%/*}"; host=docker.io
+        if [ "$primeiro" != "$tag" ]; then
+          case "$primeiro" in *.*|*:*|localhost) host="$primeiro" ;; esac
+        fi
+        [ "$host" = index.docker.io ] && host=docker.io
+        if [ "$host" != "$esperado" ]; then echo "A tag '${tag}' aponta para ${host}, mas o login é em ${esperado}."; invalido=1; fi
+        case "$tag" in */:*|*:|:*) echo "A tag '${tag}' está incompleta (variável vazia?)."; invalido=1 ;; esac
+      done
+      [ "$invalido" -eq 0 ] || exit 1
+
+      mkdir -p ~/.docker
+      if [ "$PUBLISH_REGISTRY" = docker.io ]; then
+        token="${DOCKERHUB_TOKEN:-}"
+        confere() {
+          local nome="$1" valor="$2"
+          if [ -z "$valor" ]; then
+            echo "${nome} está vazio. O usuário vem da variável DOCKERHUB_USERNAME; o token, de DOCKERHUB_TOKEN (mascarada e protegida: só existe em branch ou tag protegida)."; return 1
+          fi
+          local limpo; limpo="$(printf '%s' "$valor" | LC_ALL=C tr -cd '\41-\176')"
+          if [ "$limpo" != "$valor" ]; then echo "${nome} contém espaço, quebra de linha ou caractere não-ASCII. Regrave sem o caractere extra."; return 1; fi
+        }
+        confere DOCKERHUB_USERNAME "$PUBLISH_USERNAME"
+        confere DOCKERHUB_TOKEN "$token"
+        case "$PUBLISH_USERNAME" in *@*) echo "DOCKERHUB_USERNAME parece ser um e-mail. Use o nome de usuário da conta."; exit 1 ;; esac
+
+        repositorio="$(printf '%s\n' "$tags" | head -1 | sed 's/:[^:/]*$//' | sed -E 's#^(index\.)?docker\.io/##')"
+        status="$(curl -s -o /dev/null -w '%{http_code}' -u "${PUBLISH_USERNAME}:${token}" \
+          "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repositorio}:pull,push")"
+        echo "Auth do Docker Hub para ${repositorio}: HTTP ${status}. Tamanho do usuário: ${#PUBLISH_USERNAME}; do token: ${#token}."
+        case "$status" in
+          200) ;;
+          401) echo "O Docker Hub recusou a credencial (401). Confira que DOCKERHUB_USERNAME é o nome de usuário e que o token está ativo, com escopo Read & Write."; exit 1 ;;
+          *)   echo "A API de auth do Docker Hub respondeu ${status}. Token com comprimento inesperado costuma ser valor truncado ao gravar a variável."; exit 1 ;;
+        esac
+        hub_auth="$(printf '%s:%s' "$PUBLISH_USERNAME" "$token" | base64 | tr -d '\n')"
+      fi
+      gl_auth="$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+      if [ -n "${hub_auth:-}" ]; then
+        printf '{"auths":{"https://index.docker.io/v1/":{"auth":"%s"},"%s":{"auth":"%s"}}}' "$hub_auth" "$CI_REGISTRY" "$gl_auth" > ~/.docker/config.json
+      else
+        printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY" "$gl_auth" > ~/.docker/config.json
+      fi
+
+      dockerfile_dir="$(dirname "$PUBLISH_FILE")"
+      dockerfile_name="$(basename "$PUBLISH_FILE")"
+      cache="$CI_REGISTRY_IMAGE/buildcache:${PUBLISH_CACHE_SCOPE}"
+      nomes="$(printf '%s\n' "$tags" | paste -sd, -)"
+      set -- \
+        --frontend dockerfile.v0 \
+        --local context="$PUBLISH_CONTEXT" \
+        --local dockerfile="$dockerfile_dir" \
+        --opt filename="$dockerfile_name" \
+        --opt platform="$PUBLISH_PLATFORMS" \
+        --opt label:org.opencontainers.image.source="$CI_PROJECT_URL" \
+        --opt label:org.opencontainers.image.revision="$CI_COMMIT_SHA" \
+        --opt label:org.opencontainers.image.created="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --import-cache type=registry,ref="$cache" \
+        --export-cache type=registry,ref="$cache",mode=max \
+        --output "type=image,\"name=${nomes}\",push=true"
+      [ -n "$PUBLISH_TARGET" ] && set -- "$@" --opt target="$PUBLISH_TARGET"
+      for arg in $build_args; do set -- "$@" --opt "build-arg:${arg}"; done
+
+      buildctl-daemonless.sh build "$@"
+
+      if [ -n "$PUBLISH_DESCRIPTION_REPOSITORY" ]; then
+        jwt="$(jq -n --arg u "$PUBLISH_USERNAME" --arg p "$token" '{username:$u,password:$p}' \
+          | curl -sf -H 'Content-Type: application/json' -d @- https://hub.docker.com/v2/users/login/ | jq -r .token)"
+        jq -n --rawfile full "$PUBLISH_README" --arg short "$PUBLISH_SHORT_DESCRIPTION" \
+          '{full_description:$full} + (if $short == "" then {} else {description:$short} end)' \
+          | curl -sf -X PATCH -H "Authorization: JWT ${jwt}" -H 'Content-Type: application/json' -d @- \
+            "https://hub.docker.com/v2/repositories/${PUBLISH_DESCRIPTION_REPOSITORY}/" > /dev/null
+        echo "Descrição de ${PUBLISH_DESCRIPTION_REPOSITORY} atualizada no Docker Hub."
+      fi
+
+      echo "Imagem publicada:"; printf '  %s\n' $tags
