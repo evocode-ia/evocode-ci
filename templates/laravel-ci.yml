@@ -64,6 +64,10 @@ spec:
       description: Roda a suíte com `--parallel` (ParaTest, que o Pest já traz), um processo por núcleo disponível. Suíte com estado compartilhado entre testes pode quebrar; ligue por projeto.
       type: boolean
       default: false
+    tests-as-root:
+      description: Roda a suíte como root. O padrão é o usuário `ci` da imagem (uid 1000), como no runner do Actions — teste que depende de permissão de arquivo não passa como root.
+      type: boolean
+      default: false
     coverage-min:
       description: Piso de cobertura. Sobe por catraca, nunca desce.
       type: number
@@ -189,6 +193,7 @@ qualidade:
     RUN_SQLITE_FILE: "$[[ inputs.sqlite-file ]]"
     COVERAGE_MIN: "$[[ inputs.coverage-min ]]"
     RUN_PARALLEL: "$[[ inputs.parallel ]]"
+    TESTS_AS_ROOT: "$[[ inputs.tests-as-root ]]"
   # Pega o número do relatório do Pest ("Total: 95.3 %") e mostra no MR.
   coverage: '/Total:\s+\d+(?:\.\d+)?\s*%/'
   script:
@@ -219,12 +224,18 @@ qualidade:
     - |
       paralelo=""
       if [ "$RUN_PARALLEL" = true ]; then paralelo="--parallel"; fi
+      # A preparação roda como root (extensões, pcov); a suíte, como `ci`.
+      como=""
+      if [ "$TESTS_AS_ROOT" != true ]; then
+        chown -R ci:ci "$CI_PROJECT_DIR"
+        como="runuser -u ci --"
+      fi
       if [ "$RUN_COVERAGE" = true ]; then
         # pcov vem desligado na imagem; liga só aqui, onde alguém lê o número.
         echo "pcov.enabled=1" > /usr/local/etc/php/conf.d/zz-pcov.ini
-        php artisan test $paralelo --coverage --min="$COVERAGE_MIN"
+        $como php artisan test $paralelo --coverage --min="$COVERAGE_MIN"
       else
-        php artisan test $paralelo
+        $como php artisan test $paralelo
       fi
 
 testes:
