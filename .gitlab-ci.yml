@@ -1,0 +1,60 @@
+# Pipeline do próprio ci-templates: constrói as imagens que os componentes
+# usam (imagem de CI PHP+Node e o builder do BuildKit rootless).
+#
+# - merge request: constrói tudo e publica com a tag `mr-<iid>` (nunca mexe
+#   no que os projetos consomem);
+# - main e agendamento semanal: publica as tags que os componentes usam,
+#   pegando as correções de segurança das imagens base;
+# - tag de versão (X.Y.Z): nada a construir — a tag é o que os projetos fixam
+#   em `include: component ...@X.Y.Z`.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+
+stages: [builder, images]
+
+.buildkit:
+  image:
+    name: moby/buildkit:v0.35.1-rootless
+    entrypoint: [""]
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+  before_script:
+    - mkdir -p ~/.docker
+    - printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY" "$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')" > ~/.docker/config.json
+    - if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then SUFIXO="mr-$CI_MERGE_REQUEST_IID"; else SUFIXO=""; fi
+
+imagem:builder:
+  extends: .buildkit
+  stage: builder
+  rules:
+    - changes: [images/builder/**/*, .gitlab-ci.yml]
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+  script:
+    - nome="$CI_REGISTRY_IMAGE/builder:${SUFIXO:-latest}"
+    - buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=images/builder --local dockerfile=images/builder
+        --import-cache type=registry,ref=$CI_REGISTRY_IMAGE/buildcache:builder
+        --export-cache type=registry,ref=$CI_REGISTRY_IMAGE/buildcache:builder,mode=max
+        --output type=image,name=$nome,push=true
+
+imagem:php:
+  extends: .buildkit
+  stage: images
+  needs: []
+  parallel:
+    matrix:
+      - PHP_VERSION: ["8.4", "8.5"]
+        NODE_VERSION: ["22", "24", "26"]
+  rules:
+    - changes: [images/php/**/*, .gitlab-ci.yml]
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+  script:
+    - tag="${PHP_VERSION}-node${NODE_VERSION}"; [ -n "$SUFIXO" ] && tag="$tag-$SUFIXO"
+    - buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=images/php --local dockerfile=images/php
+        --opt build-arg:PHP_VERSION=$PHP_VERSION --opt build-arg:NODE_VERSION=$NODE_VERSION
+        --opt platform=linux/amd64
+        --import-cache type=registry,ref=$CI_REGISTRY_IMAGE/buildcache:php-$PHP_VERSION-node$NODE_VERSION
+        --export-cache type=registry,ref=$CI_REGISTRY_IMAGE/buildcache:php-$PHP_VERSION-node$NODE_VERSION,mode=max
+        --output type=image,name=$CI_REGISTRY_IMAGE/php:$tag,push=true

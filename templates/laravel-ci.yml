@@ -1,0 +1,240 @@
+# CI Laravel da casa — componente de CI/CD do GitLab.
+#
+# Porte do `.github/workflows/laravel-ci.yml` deste mesmo repositório, com as
+# mesmas entradas e os mesmos gates. As decisões embutidas saíram de bugs
+# reais; os porquês estão no arquivo do Actions e foram mantidos aqui onde a
+# mecânica mudou.
+#
+# Uso mínimo, no `.gitlab-ci.yml` do projeto:
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/laravel-ci@1.0.0
+#       inputs:
+#         php-version: "8.5"
+#
+# Os jobs rodam na imagem `php:<php>-node<node>` publicada por este projeto
+# (images/php/Dockerfile): PHP, Composer, Node e extensões já instalados, sem
+# o minuto de `setup-php` por job.
+spec:
+  inputs:
+    stage:
+      description: Estágio onde os dois jobs entram.
+      default: test
+    php-version:
+      description: Versão do PHP. Tem que ser a que o composer.lock exige; existe imagem para 8.4 e 8.5.
+      options: ["8.4", "8.5"]
+    node-version:
+      description: Versão do Node; existe imagem para 22, 24 e 26.
+      default: "24"
+      options: ["22", "24", "26"]
+    image-repository:
+      description: Repositório das imagens de CI. Troque só para testar uma imagem nova.
+      default: $CI_REGISTRY/evocode-ia/plataforma/ci-templates/php
+    working-directory:
+      description: Diretório do Laravel, quando ele não fica na raiz do repositório.
+      default: "."
+    php-extensions:
+      description: Extensões extras do PHP, separadas por espaço, instaladas no início do job (custa tempo; prefira pedir na imagem).
+      default: ""
+    phpstan:
+      description: Roda o PHPStan no job de qualidade.
+      type: boolean
+      default: true
+    frontend:
+      description: Instala e builda o frontend antes dos testes. Suíte que renderiza Inertia precisa do manifest do Vite.
+      type: boolean
+      default: true
+    frontend-lint:
+      description: Roda npm run lint no job de qualidade.
+      type: boolean
+      default: false
+    frontend-types:
+      description: Roda npm run types no job de qualidade.
+      type: boolean
+      default: false
+    composer-audit:
+      description: Roda composer audit no job de qualidade.
+      type: boolean
+      default: true
+    coverage:
+      description: Mede a cobertura com pcov e publica o número no job (aparece no MR).
+      type: boolean
+      default: false
+    coverage-min:
+      description: Piso de cobertura. Sobe por catraca, nunca desce.
+      type: number
+      default: 0
+    baseline-gate:
+      description: Falha se o phpstan-baseline.neon crescer (MR contra a branch alvo; tag contra a tag anterior; outro caso contra a branch padrão).
+      type: boolean
+      default: true
+    sqlite-file:
+      description: Cria database/database.sqlite antes dos testes.
+      type: boolean
+      default: true
+    mysql:
+      description: Sobe um MySQL de serviço para a suíte, em vez de sqlite.
+      type: boolean
+      default: false
+    mysql-version:
+      description: Tag da imagem do MySQL de serviço.
+      default: "8.4"
+    mysql-database:
+      description: Nome do banco criado no serviço. Tem que bater com o DB_DATABASE do phpunit.xml.
+      default: testing
+---
+
+.laravel-ci-base:
+  image: $[[ inputs.image-repository ]]:$[[ inputs.php-version ]]-node$[[ inputs.node-version ]]
+  interruptible: true
+  variables:
+    COMPOSER_NO_INTERACTION: "1"
+    COMPOSER_NO_AUDIT: "1"
+    COMPOSER_PROCESS_TIMEOUT: "0"
+    COMPOSER_CACHE_DIR: $CI_PROJECT_DIR/.cache/composer
+    npm_config_cache: $CI_PROJECT_DIR/.cache/npm
+    LARAVEL_DIR: $[[ inputs.working-directory ]]
+    EXTRA_EXTENSIONS: $[[ inputs.php-extensions ]]
+  cache:
+    - key:
+        prefix: composer-php$[[ inputs.php-version ]]
+        files: ["$[[ inputs.working-directory ]]/composer.lock"]
+      paths: [.cache/composer]
+    - key:
+        prefix: npm-node$[[ inputs.node-version ]]
+        files: ["$[[ inputs.working-directory ]]/package-lock.json"]
+      paths: [.cache/npm]
+  before_script:
+    - if [ -n "$EXTRA_EXTENSIONS" ]; then install-php-extensions $EXTRA_EXTENSIONS; fi
+    - cd "$LARAVEL_DIR"
+    - composer install --prefer-dist --no-progress
+
+qualidade:
+  extends: .laravel-ci-base
+  stage: $[[ inputs.stage ]]
+  timeout: 15m
+  variables:
+    # O gate de baseline compara com o alvo do MR ou com a tag anterior;
+    # precisa do histórico e das tags.
+    GIT_DEPTH: "0"
+    RUN_PHPSTAN: "$[[ inputs.phpstan ]]"
+    RUN_BASELINE_GATE: "$[[ inputs.baseline-gate ]]"
+    RUN_FRONTEND_LINT: "$[[ inputs.frontend-lint ]]"
+    RUN_FRONTEND_TYPES: "$[[ inputs.frontend-types ]]"
+    RUN_COMPOSER_AUDIT: "$[[ inputs.composer-audit ]]"
+  script:
+    - vendor/bin/pint --test
+    - if [ "$RUN_PHPSTAN" = true ]; then vendor/bin/phpstan analyse --memory-limit=1G --no-progress; fi
+    # "O baseline só encolhe" só é regra se alguém verificar. Compara com o
+    # ponto anterior de cada gatilho:
+    #   - merge request: a branch alvo;
+    #   - tag vX.Y.Z:    a tag de versão anterior (a primeira versão passa);
+    #   - outro caso:    a branch padrão do projeto.
+    - |
+      if [ "$RUN_PHPSTAN" = true ] && [ "$RUN_BASELINE_GATE" = true ]; then
+        arquivo="phpstan-baseline.neon"
+        if [ ! -f "$arquivo" ]; then
+          echo "Sem baseline neste projeto — nada a comparar."
+        else
+          soma() { awk '/count:/{s+=$2} END{print s+0}'; }
+          atual=$(soma < "$arquivo")
+          if [ "$LARAVEL_DIR" = "." ]; then alvo="$arquivo"; else alvo="$LARAVEL_DIR/$arquivo"; fi
+          ref=""
+          if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then
+            git fetch --quiet origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+            ref="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+          elif [ -n "${CI_COMMIT_TAG:-}" ]; then
+            git fetch --quiet --tags origin
+            # Só tag de versão completa (vX.Y.Z).
+            ref=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "${CI_COMMIT_SHA}^" 2>/dev/null || true)
+            [ -z "$ref" ] && echo "Primeira versão: não há tag anterior para comparar. Liberado."
+          else
+            git fetch --quiet origin "+refs/heads/${CI_DEFAULT_BRANCH}:refs/remotes/origin/${CI_DEFAULT_BRANCH}"
+            ref="origin/${CI_DEFAULT_BRANCH}"
+          fi
+          if [ -n "$ref" ]; then
+            if ! git cat-file -e "$ref:$alvo" 2>/dev/null; then
+              echo "$ref ainda não tem baseline — esta mudança está adotando um. Liberado."
+            else
+              base=$(git show "$ref:$alvo" | soma)
+              echo "baseline em $ref: $base"
+              echo "baseline agora:   $atual"
+              if [ "$atual" -gt "$base" ]; then
+                echo -e "\e[31mO baseline cresceu de $base para $atual. Corrija o erro novo em vez de congelá-lo.\e[0m"
+                exit 1
+              fi
+              if [ "$atual" -lt "$base" ]; then echo "Baseline encolheu $((base - atual)) erros."; fi
+            fi
+          fi
+        fi
+      fi
+    # `npm ci` uma vez só: lint e tipos compartilham node_modules.
+    - if [ "$RUN_FRONTEND_LINT" = true ] || [ "$RUN_FRONTEND_TYPES" = true ]; then npm ci --no-audit --no-fund; fi
+    - if [ "$RUN_FRONTEND_LINT" = true ]; then npm run lint; fi
+    - if [ "$RUN_FRONTEND_TYPES" = true ]; then npm run types; fi
+    - if [ "$RUN_COMPOSER_AUDIT" = true ]; then composer audit; fi
+
+# Dois jobs de teste porque o serviço MySQL é declarado por job: só um deles
+# entra no pipeline, escolhido pela entrada `mysql`.
+.testes-base:
+  extends: .laravel-ci-base
+  stage: $[[ inputs.stage ]]
+  variables:
+    RUN_FRONTEND: "$[[ inputs.frontend ]]"
+    RUN_COVERAGE: "$[[ inputs.coverage ]]"
+    RUN_SQLITE_FILE: "$[[ inputs.sqlite-file ]]"
+    COVERAGE_MIN: "$[[ inputs.coverage-min ]]"
+  # Pega o número do relatório do Pest ("Total: 95.3 %") e mostra no MR.
+  coverage: '/Total:\s+\d+(?:\.\d+)?\s*%/'
+  script:
+    # A ordem não é decorativa: o .env tem que existir antes do artisan; o
+    # ziggy é gerado pelo artisan e não é versionado; o build do frontend
+    # depende dele.
+    - cp .env.example .env
+    - php artisan key:generate
+    - if [ "$RUN_SQLITE_FILE" = true ]; then touch database/database.sqlite; fi
+    - |
+      if [ -n "${DB_SERVICE_HOST:-}" ]; then
+        # O .env.example aponta para o host do compose local; no CI o serviço
+        # responde pelo alias `mysql`.
+        sed -i -E "s/^#? *DB_CONNECTION=.*/DB_CONNECTION=mysql/; s/^#? *DB_HOST=.*/DB_HOST=${DB_SERVICE_HOST}/; s/^#? *DB_PORT=.*/DB_PORT=3306/; s/^#? *DB_DATABASE=.*/DB_DATABASE=${MYSQL_DATABASE}/; s/^#? *DB_USERNAME=.*/DB_USERNAME=root/; s/^#? *DB_PASSWORD=.*/DB_PASSWORD=${MYSQL_ROOT_PASSWORD}/" .env
+        # O runner só espera a porta abrir; o MySQL aceita conexão alguns
+        # segundos depois.
+        for i in $(seq 1 60); do
+          php -r 'try { new PDO("mysql:host=".getenv("DB_SERVICE_HOST"), "root", getenv("MYSQL_ROOT_PASSWORD")); exit(0); } catch (Throwable $e) { exit(1); }' && break
+          sleep 2
+        done
+      fi
+    - |
+      if [ "$RUN_FRONTEND" = true ]; then
+        if composer show tightenco/ziggy >/dev/null 2>&1; then php artisan ziggy:generate; fi
+        npm ci --no-audit --no-fund
+        npm run build
+      fi
+    - |
+      if [ "$RUN_COVERAGE" = true ]; then
+        # pcov vem desligado na imagem; liga só aqui, onde alguém lê o número.
+        echo "pcov.enabled=1" > /usr/local/etc/php/conf.d/zz-pcov.ini
+        php artisan test --coverage --min="$COVERAGE_MIN"
+      else
+        php artisan test
+      fi
+
+testes:
+  extends: .testes-base
+  timeout: 20m
+  rules:
+    - if: '"$[[ inputs.mysql ]]" == "false"'
+
+testes-mysql:
+  extends: .testes-base
+  timeout: 25m
+  services:
+    - name: mysql:$[[ inputs.mysql-version ]]
+      alias: mysql
+  variables:
+    DB_SERVICE_HOST: mysql
+    MYSQL_ROOT_PASSWORD: password
+    MYSQL_DATABASE: $[[ inputs.mysql-database ]]
+  rules:
+    - if: '"$[[ inputs.mysql ]]" == "true"'
