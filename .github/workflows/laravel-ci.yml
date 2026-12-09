@@ -123,6 +123,16 @@ jobs:
           # precisa do histórico e das tags.
           fetch-depth: 0
       - uses: shivammathur/setup-php@v2
+        env:
+          # No runner próprio, o PHP sai do ppa:ondrej/php, no último patch. Sem
+          # `runner: self-hosted`, o setup-php trata a VM como runner do GitHub e
+          # baixa os builds em cache do shivammathur/php-ubuntu, que atrasam o
+          # patch: o evocode-kairo, que exige ^8.5.13, quebrou no `composer
+          # install` com "You are running 8.5.12" (tag v1.2.0, 08/12/2026), mesmo
+          # com o PPA já publicando a 8.5.13. `update: true` faz o mesmo valer
+          # para o PHP pré-instalado, aqui e no ubuntu-latest.
+          runner: ${{ contains(inputs.runs-on, 'self-hosted') && 'self-hosted' || 'github' }}
+          update: true
         with:
           php-version: ${{ inputs.php-version }}
           extensions: ${{ inputs.php-extensions }}
@@ -221,6 +231,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
+        env:
+          runner: ${{ contains(inputs.runs-on, 'self-hosted') && 'self-hosted' || 'github' }}
+          update: true # ver o job de qualidade
         with:
           php-version: ${{ inputs.php-version }}
           extensions: ${{ inputs.php-extensions }}
@@ -293,6 +306,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
+        env:
+          runner: ${{ contains(inputs.runs-on, 'self-hosted') && 'self-hosted' || 'github' }}
+          update: true # ver o job de qualidade
         with:
           php-version: ${{ inputs.php-version }}
           extensions: ${{ inputs.php-extensions }}

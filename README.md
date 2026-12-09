@@ -184,7 +184,7 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Camada | Tecnologia | Versão |
 |---|---|---|
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
-| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; versão do PHP vem da entrada `php-version` |
+| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; versão do PHP vem da entrada `php-version`, sempre no último patch (`update: true`; no runner próprio, pelo PPA, com `runner: self-hosted`) |
 | Node.js | `actions/setup-node` | `@v4`; Node `24` por padrão |
 | Banco de testes | sqlite ou serviço `mysql` | MySQL `8.4` por padrão |
 | Checkout | `actions/checkout` | `@v5` (laravel-ci) · `v4.4.0` por SHA (publish-image) |
