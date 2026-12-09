@@ -58,3 +58,23 @@ imagem:php:
         --import-cache type=registry,ref=$CI_REGISTRY_IMAGE/buildcache:php-$PHP_VERSION-node$NODE_VERSION
         --export-cache type=registry,ref=$CI_REGISTRY_IMAGE/buildcache:php-$PHP_VERSION-node$NODE_VERSION,mode=max
         --output type=image,name=$CI_REGISTRY_IMAGE/php:$tag,push=true
+
+# TEMPORÁRIO: testa se o Buildah constrói neste runner (sai antes do merge).
+teste:buildah:
+  stage: builder
+  image: quay.io/buildah/stable:v1.46.1
+  parallel:
+    matrix:
+      - MODO: [root-chroot, rootless-chroot]
+  variables:
+    STORAGE_DRIVER: vfs
+    BUILDAH_ISOLATION: chroot
+  script:
+    - id
+    - |
+      if [ "$MODO" = rootless-chroot ]; then
+        chown -R build:build "$CI_PROJECT_DIR"
+        su build -c "cd '$CI_PROJECT_DIR' && STORAGE_DRIVER=vfs BUILDAH_ISOLATION=chroot buildah build --layers -t teste:1 images/builder"
+      else
+        buildah build --layers -t teste:1 images/builder
+      fi
