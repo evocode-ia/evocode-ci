@@ -1,5 +1,11 @@
 # Runners próprios
 
+> **GitHub Actions aposentado em 10/12/2026.** O CI roda no GitLab da casa (seções "GitLab CI" abaixo). O Actions do
+> `routerdeck-src` foi desligado, os runners self-hosted (`mac-mini`, `win-ltsc` e o ciclo `ci-runner@1..3`) foram
+> removidos do GitHub e das máquinas, e `ci-runner@.service`, `ci-runner-ciclo` e `runners.env` saíram do host. Ficam
+> a imagem-base, a rede `ci-runners`, o `ci-runner-firewall` e a chave das VMs, que o runner `linux-vm` do GitLab usa.
+> As seções sobre o Actions ficam como histórico do desenho.
+
 Os builds rodam em máquinas nossas, pelo próprio GitHub Actions: os workflows, a aba Actions e os checks do PR
 continuam iguais. Só muda o `runs-on`. **Cada job roda em uma VM nova, descartada ao final.** O motivo está na
 [ADR 0001](adr/0001-runners-proprios.md).
@@ -305,7 +311,8 @@ sudo gitlab-runner register --url https://GITLAB --executor custom --template-co
 ```
 
 `limit` no `config.toml` é quantas VMs sobem ao mesmo tempo, e `concurrent` precisa ser pelo menos isso. Dimensione
-pela memória, somando as VMs do Actions: cada uma usa até `GL_VM_RAM_MB` (padrão 10 GB).
+pela memória: cada VM usa até `GL_VM_RAM_MB` (padrão 10 GB). Com o Actions fora, o `srv-evo-build-01` roda `limit = 4`
+(posições 7 a 10), o mesmo total de VMs de antes (3 do Actions e 1 do GitLab), com `request_concurrency = 2`.
 
 ### Operar
 

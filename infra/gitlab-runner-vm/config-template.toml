@@ -2,8 +2,9 @@
 [[runners]]
   name = "srv-evo-build-01 (linux-vm)"
   executor = "custom"
-  # Um job por vez durante a transição: as VMs do Actions já ocupam a memória do host.
-  limit = 1
+  # Quatro VMs ao mesmo tempo (posições 7 a 10 de GL_VM_POSICOES), até GL_VM_RAM_MB cada.
+  limit = 4
+  request_concurrency = 2
   builds_dir = "/home/runner/builds"
   cache_dir = "/home/runner/cache"
   [runners.custom]
