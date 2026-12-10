@@ -13,7 +13,22 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
 
-stages: [builder, images]
+stages: [validate, builder, images]
+
+# Componentes (templates/): YAML válido, `spec` com descrição em cada
+# entrada, nenhum `$[[ inputs.x ]]` sem declaração e nenhuma entrada morta.
+# Também dá ao merge request que só mexe em template um pipeline para
+# cumprir o "pipeline precisa passar".
+componentes:
+  stage: validate
+  image: python:3.15.2-slim-trixie
+  interruptible: true
+  rules:
+    - changes: [templates/**/*, scripts/check-components.py, .gitlab-ci.yml]
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+  script:
+    - pip install --quiet --no-cache-dir --root-user-action=ignore PyYAML==6.0.4
+    - python3 scripts/check-components.py
 
 .buildkit:
   # Runner só de build: os jobs de imagem precisam criar namespace de usuário,
