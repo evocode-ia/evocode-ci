@@ -65,6 +65,9 @@ echo "deb [signed-by=$CHAVEIRO] https://packages.gitlab.com/runner/gitlab-runner
   >/etc/apt/sources.list.d/gitlab-runner.list
 apt-get update -qq
 apt-mark unhold gitlab-runner gitlab-runner-helper-images >/dev/null 2>&1 || true
+# Sem isto, o postinst do pacote roda `clear-docker-cache prune` e apaga redes, contêineres e imagens sem uso do
+# Docker do host, que não são do runner (aconteceu na primeira instalação: redes de projetos compose parados).
+export NO_DOCKER_PRUNE=1
 apt-get install -y -qq --allow-downgrades "gitlab-runner=$VERSAO-1" "gitlab-runner-helper-images=$VERSAO-1"
 # Sem atualização sozinha: o runner acompanha a versão do servidor, por decisão de quem administra.
 apt-mark hold gitlab-runner gitlab-runner-helper-images >/dev/null
