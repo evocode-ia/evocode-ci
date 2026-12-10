@@ -311,8 +311,11 @@ sudo gitlab-runner register --url https://GITLAB --executor custom --template-co
 ```
 
 `limit` no `config.toml` é quantas VMs sobem ao mesmo tempo, e `concurrent` precisa ser pelo menos isso. Dimensione
-pela memória: cada VM usa até `GL_VM_RAM_MB` (padrão 10 GB). Com o Actions fora, o `srv-evo-build-01` roda `limit = 4`
-(posições 7 a 10), o mesmo total de VMs de antes (3 do Actions e 1 do GitLab), com `request_concurrency = 2`.
+pela memória: cada VM usa até `GL_VM_RAM_MB` (padrão 10 GB), e o processo do QEMU passa disso com o cache de disco. O
+`srv-evo-build-01` (62 GB) roda `limit = 2` (posições 7 e 8) com `request_concurrency = 2`, porque divide a memória com
+a VM Windows (16 GB), os contêineres de desenvolvimento e o `/tmp`, que é tmpfs de 32 GB em RAM. Em 10/12/2026, com
+`limit = 4`, o host entrou em OOM: o kernel matou a VM Windows e o runner perdeu o buffer de log dos jobs em `/tmp`, que
+o GitLab encerrou depois por `no_updates_running`. As VMs do Actions eram menores (até 2 GB), então a conta antiga não vale.
 
 ### Operar
 

@@ -2,8 +2,9 @@
 [[runners]]
   name = "srv-evo-build-01 (linux-vm)"
   executor = "custom"
-  # Quatro VMs ao mesmo tempo (posições 7 a 10 de GL_VM_POSICOES), até GL_VM_RAM_MB cada.
-  limit = 4
+  # Duas VMs ao mesmo tempo (posições 7 e 8 de GL_VM_POSICOES), até GL_VM_RAM_MB cada. Com 4, somadas à VM
+  # Windows (16 GB) e ao /tmp em tmpfs, o host de 62 GB entrou em OOM (10/12/2026).
+  limit = 2
   request_concurrency = 2
   builds_dir = "/home/runner/builds"
   cache_dir = "/home/runner/cache"
