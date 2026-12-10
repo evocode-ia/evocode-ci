@@ -317,6 +317,27 @@ pela memória, somando as VMs do Actions: cada uma usa até `GL_VM_RAM_MB` (padr
 | Testar o isolamento | `sudo infra/gitlab-runner-vm/testar-isolamento.sh BLOQUEADOS LIBERADOS` (listas `IP:PORTA`): sobe uma VM pelo driver e tenta cada destino de dentro dela |
 | Atualizar o runner | `sudo GL_RUNNER_VERSAO=X.Y.Z infra/gitlab-runner-vm/instalar.sh`: o pacote fica em `hold` |
 
+## GitLab CI: runners shell de Windows e macOS
+
+Instaladores e testes nativos rodam em máquinas fixas, com executor shell e um job por vez (`concurrent = 1`,
+`run_untagged = false`): `win-evo-build-01 (windows)` (tag `evocode-windows`, `pwsh` como o usuário `Docker` da VM
+Windows 11 LTSC) e `mac-evo-build-01 (macos)` (tag `evocode-macos`, `bash` como LaunchAgent do usuário do Mac mini).
+Os dois são de instância e não protegidos; segredo de assinatura entra só por variável protegida e mascarada, em job
+de ref protegida. Não há VM descartável aqui: o checkout fica no disco entre jobs (`C:\gl\b`, `~/gl/b`), e o
+`GIT_CLEAN_FLAGS` padrão (`-ffdx`) limpa o que o job anterior deixou no mesmo projeto.
+
+O que sobra entre projetos sai pela limpeza diária às 04:30, em `infra/gitlab-runner-shell/`:
+
+| Máquina | Script | Agendamento | Log |
+|---|---|---|---|
+| Windows | `C:\GitLab-Runner\limpeza.ps1` | tarefa agendada `GitLab Runner - limpeza`, como SYSTEM | `C:\GitLab-Runner\limpeza.log` |
+| macOS | `~/gitlab-runner/limpeza.sh` | LaunchAgent `cloud.evocode.gitlab-runner-limpeza` | `~/gitlab-runner/limpeza.log` |
+
+A limpeza apaga o checkout sem job há 7 dias e o arquivo de cache com mais de 14 dias. Se o disco continuar abaixo
+do mínimo (20 GB no Windows, 15 GB no Mac), apaga os checkouts mais antigos, poupando o que teve job nas últimas 3
+horas. Não toca em nada fora das pastas do runner. O relógio da VM Windows precisa estar no fuso de Brasília, ou as
+04:30 caem no horário de trabalho.
+
 ## Custo
 
 Runner próprio não consome minutos do GitHub hoje. O GitHub chegou a anunciar uma taxa por minuto e a adiou; confira
