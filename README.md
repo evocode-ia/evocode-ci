@@ -84,6 +84,9 @@ a este projeto, o que permite baixar as imagens. Versões são tags SemVer sem `
 `include: component` aceita.
 
 Varredura de segredo (desde a 1.2.0): `secret-scan: true` liga o job `segredos` do `laravel-ci`.
+Projeto que roda os gates só na tag de versão passa `merge-request-gates: false` (desde a 1.4.0) e
+aceita `merge_request_event` no `workflow`: o merge request ganha um pipeline só com o `segredos`,
+o bastante para a trava "pipeline precisa passar", sem rodar a suíte.
 Ele roda o gitleaks, em versão fixada e conferido por SHA-256, sobre a árvore versionada e sobre os
 commits novos da mudança (MR contra a branch alvo; tag contra a tag anterior; push contra o commit
 anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto quando existem. Vem desligado:

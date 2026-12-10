@@ -94,6 +94,14 @@ spec:
       description: Varredura de segredo (gitleaks) no job `segredos`, sobre a árvore versionada e sobre os commits novos (MR contra a branch alvo; tag contra a tag anterior; push contra o commit anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto, se existirem.
       type: boolean
       default: false
+    merge-request-gates:
+      description: >-
+        false tira `qualidade`, `testes` e `testes-mysql` do pipeline de merge
+        request, que fica só com o `segredos` (com secret-scan true). Para o
+        projeto que roda os gates só na tag de versão e mesmo assim precisa de
+        pipeline em todo MR, por causa da trava "pipeline precisa passar".
+      type: boolean
+      default: true
     gitleaks-version:
       description: Versão do gitleaks. Trocar exige trocar o gitleaks-sha256 junto.
       default: "8.30.1"
@@ -136,6 +144,10 @@ qualidade:
   extends: .laravel-ci-base
   stage: $[[ inputs.stage ]]
   timeout: 15m
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && "$[[ inputs.merge-request-gates ]]" == "false"'
+      when: never
+    - when: on_success
   variables:
     # O gate de baseline compara com o alvo do MR ou com a tag anterior;
     # precisa do histórico e das tags.
@@ -257,6 +269,8 @@ testes:
   extends: .testes-base
   timeout: 20m
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && "$[[ inputs.merge-request-gates ]]" == "false"'
+      when: never
     - if: '"$[[ inputs.mysql ]]" == "false"'
 
 testes-mysql:
@@ -270,6 +284,8 @@ testes-mysql:
     MYSQL_ROOT_PASSWORD: password
     MYSQL_DATABASE: $[[ inputs.mysql-database ]]
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && "$[[ inputs.merge-request-gates ]]" == "false"'
+      when: never
     - if: '"$[[ inputs.mysql ]]" == "true"'
 
 # Varredura de segredo. Roda na mesma imagem de CI, sem composer nem npm: só
