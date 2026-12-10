@@ -338,6 +338,28 @@ do mínimo (20 GB no Windows, 15 GB no Mac), apaga os checkouts mais antigos, po
 horas. Não toca em nada fora das pastas do runner. O relógio da VM Windows precisa estar no fuso de Brasília, ou as
 04:30 caem no horário de trabalho.
 
+A VM Windows tem rede isolada: o contêiner `win-evo-build-01` fica na rede Docker `win-ci` (bridge `br-win-ci`,
+172.31.77.0/29), e `infra/gitlab-runner-shell/win-firewall.nft`, carregado no host por
+`evocode-ci-win-firewall.service`, deixa a VM sair só para a internet pública e para o GitLab em TCP 443. Host, LAN,
+outras redes do Docker e do libvirt, tailnet, a faixa pública da casa e os Proxmox ficam bloqueados; vale para a VM
+inteira, inclusive o runner do Actions. O macOS não tem isolamento de rede: o runner roda como o usuário do Mac, e o
+`pf` só filtra por usuário.
+
+## GitLab CI: isolamento dos runners docker
+
+Os jobs dos runners docker do `srv-evo-gitlab-runner-01` (`docker`, `docker-build`, `e2e`) passam por
+`infra/gitlab-runner-docker/firewall.nft`, carregado por `evocode-ci-docker-firewall.service` numa tabela própria
+(`inet evocode_ci`), que o Docker não toca. O contêiner do job sai para a internet pública e para o GitLab/registry
+em TCP 443; host, LAN, tailnet, a faixa pública da casa e os Proxmox ficam bloqueados. Contêineres na mesma bridge
+(o job e seus `services:`) seguem se falando. Um job que precise de algo interno falha de propósito: o caminho é
+expor o serviço na internet com autenticação ou rodar o job em outro lugar.
+
+```bash
+sudo install -m 644 infra/gitlab-runner-docker/firewall.nft /etc/evocode-ci/docker-firewall.nft
+sudo install -m 644 infra/gitlab-runner-docker/evocode-ci-docker-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now evocode-ci-docker-firewall
+```
+
 ## Custo
 
 Runner próprio não consome minutos do GitHub hoje. O GitHub chegou a anunciar uma taxa por minuto e a adiou; confira

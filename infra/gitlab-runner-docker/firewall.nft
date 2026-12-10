@@ -1,0 +1,39 @@
+#!/usr/sbin/nft -f
+# Isolamento de rede dos jobs do GitLab Runner com executor docker (srv-evo-gitlab-runner-01).
+# O contêiner do job sai para a internet pública e para o GitLab/registry só em TCP 443. Não alcança o host, a
+# LAN privada, a tailnet, a faixa pública da casa nem os Proxmox. Tráfego entre contêineres na mesma bridge (job e
+# seus services) segue livre. Tabela própria: o Docker não mexe nela, e um drop aqui vale mesmo com accept nas
+# tabelas do Docker. Carregada por evocode-ci-docker-firewall.service.
+
+define BRIDGES = { "docker0", "br-*" }
+define GITLAB = { 138.99.162.112 }
+define BLOQUEADOS = {
+  0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
+  224.0.0.0/3,
+  138.99.162.96/27,
+  138.99.163.34, 187.0.236.253
+}
+
+table inet evocode_ci
+delete table inet evocode_ci
+table inet evocode_ci {
+  chain saida_job {
+    ct state established,related accept
+    ip daddr $GITLAB tcp dport 443 accept
+    ip daddr $BLOQUEADOS counter drop
+    oifname "tailscale0" counter drop
+    meta nfproto ipv6 counter drop
+    accept
+  }
+
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    iifname $BRIDGES oifname != $BRIDGES jump saida_job
+  }
+
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname $BRIDGES ct state established,related accept
+    iifname $BRIDGES counter drop
+  }
+}
