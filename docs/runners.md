@@ -296,12 +296,12 @@ sudo GL_RUNNER_VERSAO=19.6.2 CI_VM_WAN_LIBERADO_IPS="IP_DO_GITLAB" infra/gitlab-
 ```
 
 Crie o runner no GitLab com as tags. Como a VM é descartável, ele pode atender a instância inteira (**Admin → CI/CD →
-Runners → New instance runner**); um runner de grupo não vira de instância depois. Nome no padrão `<host> (<função>)`,
-por exemplo `nxt-build-ia (linux-vm)`. Registre colando o token no prompt, nunca na linha de comando, e troque o token
+Runners → New instance runner**); um runner de grupo não vira de instância depois. Nome no padrão `<máquina> (<função>)`, com a máquina em `<tipo>-<empresa>-<serviço>-<NN>`,
+por exemplo `srv-evo-build-01 (linux-vm)`. Registre colando o token no prompt, nunca na linha de comando, e troque o token
 logo depois se ele aparecer em algum lugar (`gitlab-runner reset-token --name NOME`):
 
 ```bash
-sudo gitlab-runner register --url https://GITLAB --executor custom --template-config /opt/evocode-gitlab-vm/config-template.toml --name "nxt-build-ia (linux-vm)"
+sudo gitlab-runner register --url https://GITLAB --executor custom --template-config /opt/evocode-gitlab-vm/config-template.toml --name "srv-evo-build-01 (linux-vm)"
 ```
 
 `limit` no `config.toml` é quantas VMs sobem ao mesmo tempo, e `concurrent` precisa ser pelo menos isso. Dimensione

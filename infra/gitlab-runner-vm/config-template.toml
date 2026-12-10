@@ -1,6 +1,6 @@
 # Modelo para `gitlab-runner register --template-config`. O token entra pelo prompt do register, nunca aqui.
 [[runners]]
-  name = "nxt-build-ia (linux-vm)"
+  name = "srv-evo-build-01 (linux-vm)"
   executor = "custom"
   # Um job por vez durante a transição: as VMs do Actions já ocupam a memória do host.
   limit = 1
