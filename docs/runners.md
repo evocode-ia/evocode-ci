@@ -35,7 +35,10 @@ em `queued`, sem falhar.
 ### O que muda em relação ao `ubuntu-latest`
 
 - **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.3, 8.4 e 8.5 já
-  instalados. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
+  instalados, com o `php-config` de cada versão. O resto vem pelas actions de sempre (`setup-node`, `setup-python`),
+  que funcionam igual. O apt usa só IPv4, porque a rede dos runners não tem IPv6.
+- **O patch do PHP é o da imagem-base.** Com `update: true`, o `setup-php` tenta subir para o último patch do PPA, mas,
+  se o PPA não responder, segue com o da imagem. Quando um projeto exigir um patch mais novo, refaça a imagem-base.
 - **Imagens de serviço:** `mysql:8.4`, `percona/percona-server:8.4` e `pgvector/pgvector:pg16` já estão na VM. Outras são
   baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a imagem em
   `infra/runner-vm/user-data.yaml` e refaça a imagem-base.

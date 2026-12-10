@@ -48,13 +48,19 @@ write_files:
     content: |
       #!/bin/bash
       set -euo pipefail
+      # A rede dos runners não tem IPv6 (firewall.sh descarta). Sem isto, o apt tenta o endereço IPv6 do PPA primeiro, e
+      # em dez/2026 o PPA ficou inacessível em parte dos jobs ("Cannot initiate the connection ... 2620:2d:4000:...").
+      echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99-forca-ipv4
       # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job.
       add-apt-repository -y ppa:ondrej/php
       apt-get update -qq
+      # O php$v-dev traz o php-config, que o setup-php usa para achar o PHP instalado. Sem ele, o setup-php reinstala
+      # o PHP pelo PPA a cada job e, se o PPA falhar, segue em silêncio com o patch da imagem: em 09/12/2026, o
+      # 8.5.12 derrubou o Composer dos projetos que pedem ^8.5.13 ("php_config: parameter null or not set").
       for v in 8.3 8.4 8.5; do
         apt-get install -y -qq --no-install-recommends \
           php$v-cli php$v-common php$v-curl php$v-mbstring php$v-xml php$v-zip php$v-mysql php$v-pgsql \
-          php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd php$v-redis
+          php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd php$v-redis php$v-dev
       done
       systemctl enable --now docker
       # Imagens de serviço comuns: sem isto, cada job baixa de novo e bate no limite de downloads do Docker Hub.
