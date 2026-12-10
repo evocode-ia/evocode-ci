@@ -128,7 +128,7 @@ comprometida, e o estrago precisa ficar nela e acabar com ela.
 | Nada passa de um job para o outro | Disco novo a cada job, a partir de imagem somente leitura |
 | Sem credencial de registro na VM | Só uma configuração de uso único, entregue pela entrada padrão |
 | Sem acesso ao host | VM separada, sem arquivo do host; tabela `nft` `ci_vm` |
-| Sem acesso à rede local e à tailnet | A mesma tabela bloqueia redes privadas, `100.64.0.0/10`, metadata, IPv6 e a sub-rede pública do host |
+| Sem acesso à rede local e à tailnet | A mesma tabela bloqueia redes privadas, `100.64.0.0/10`, metadata, IPv6 e a sub-rede pública do host. Exceção opcional: IPs em `/etc/evocode-ci/firewall.env` (`CI_VM_WAN_LIBERADO_IPS`), só TCP e só nas portas de `CI_VM_WAN_LIBERADO_PORTAS` (padrão 443), para o GitLab quando ele está na mesma sub-rede |
 | Sem acesso entre as VMs | Portas isoladas na bridge (`port isolated`) e IP e MAC amarrados por porta (`ci_vm_l2`) |
 | Sem assumir outra VM | `ci_vm_l2` descarta MAC, ARP e IP de origem que não sejam os da própria porta |
 | Teto de conexões por VM | Protege a tabela de conexões, que é compartilhada com o host |
@@ -222,6 +222,7 @@ Os runners não guardam nada que precise ser levado, então não há backup a re
 
 De dentro de uma VM, cada comando abaixo precisa falhar. Use um endereço real de cada tipo: o host pela bridge e pelo
 IP público, uma porta publicada pelo Docker do host, uma máquina da tailnet, um vizinho da sub-rede pública e outra VM.
+Com exceção em `firewall.env`, teste também o IP liberado em outra porta (precisa falhar) e na 443 (precisa conectar).
 
 ```bash
 timeout 4 bash -c 'exec 3<>/dev/tcp/ENDERECO/PORTA' && echo VAZOU || echo bloqueado
@@ -256,6 +257,61 @@ Repita depois de reiniciar o host, o Docker ou o Tailscale.
 | Teste de frontend falha por tempo, às vezes | O host está sob carga, porque os runners dividem a CPU com o desenvolvimento e outras VMs. Medido com load acima de 15: 3 de 1553 testes estouraram 5 s. Repita o job; se for frequente, reduza runners ou aumente o limite de tempo no projeto |
 | `startup_failure`, sem job criado | Cobrança da organização. O erro só aparece na página do run, na web: confira **Payment information** |
 | VM sem internet | `sudo systemctl restart ci-runner-firewall`; depois, `sudo virsh net-list` |
+
+## GitLab CI: executor custom
+
+O mesmo host atende o GitLab, com o GitLab Runner e um executor custom (modelo: `docs/executors/custom_examples/libvirt.md`
+do GitLab Runner). A VM é a mesma do Actions: imagem-base, rede, firewall, chaves e amarração de IP por porta. Muda
+quem cria e destrói a VM: o próprio runner, a cada job, em vez do serviço `ci-runner@N`.
+
+| Peça | Onde | O que faz |
+|---|---|---|
+| `infra/gitlab-runner-vm/instalar.sh` | Roda no host | Instala o pacote `gitlab-runner` em versão fixa, o driver em `/opt/evocode-gitlab-vm` e as exceções do firewall |
+| `prepare.sh` | `prepare_exec` | Reserva uma posição livre, cria a VM `gl-runner-NN` sobre a imagem-base e copia para ela o `gitlab-runner` do host (artefatos e cache) |
+| `run.sh` | `run_exec` | Manda o script de cada etapa pela entrada padrão do SSH e roda como `runner` (sudo sem senha e grupo `docker`) |
+| `cleanup.sh` | `cleanup_exec` | Destrói a VM, apaga o disco e libera a posição |
+| `limpa-orfas.sh` | `ExecStartPre` do serviço | Destrói VM que sobrou de um job interrompido por parada do serviço |
+
+**Posições:** cada VM usa uma posição de 1 a 10 da rede `ci-runners` (porta `civmNN`, MAC e IP `.9+N`). As do GitLab
+ficam em `GL_VM_POSICOES` (`/etc/evocode-ci/gitlab-vm.env`, padrão `7 8 9 10`), e o `prepare.sh` recusa uma posição
+cujo `ci-runner@N` esteja habilitado: Actions e GitLab nunca pegam a mesma VM.
+
+**O job roda direto na VM**, em shell, como no Actions: `image:` e `services:` do `.gitlab-ci.yml` não valem neste
+executor. Para um contêiner, use o Docker da VM no próprio script.
+
+**Sem cache entre jobs:** o cache do GitLab fica dentro da VM e vai embora com ela. Cache persistente pede cache
+distribuído (S3) no `config.toml`.
+
+**O token `glrt-` fica só no host**, em `/etc/gitlab-runner/config.toml` (root, modo 600). O serviço roda como root,
+porque cria as VMs; o job nunca roda no host.
+
+### Instalar
+
+O `infra/runner-vm/instalar.sh` precisa ter rodado antes. Use a versão do servidor GitLab e o IP dele, se estiver na
+sub-rede pública do host:
+
+```bash
+sudo GL_RUNNER_VERSAO=19.6.2 CI_VM_WAN_LIBERADO_IPS="IP_DO_GITLAB" infra/gitlab-runner-vm/instalar.sh
+```
+
+Crie o runner no GitLab (grupo → **Build → Runners → New group runner**) com as tags e registre colando o token no
+prompt, nunca na linha de comando:
+
+```bash
+sudo gitlab-runner register --url https://GITLAB --executor custom --template-config /opt/evocode-gitlab-vm/config-template.toml
+```
+
+`limit` no `config.toml` é quantas VMs sobem ao mesmo tempo, e `concurrent` precisa ser pelo menos isso. Dimensione
+pela memória, somando as VMs do Actions: cada uma usa até `GL_VM_RAM_MB` (padrão 10 GB).
+
+### Operar
+
+| Tarefa | Como |
+|---|---|
+| Ver as VMs | `sudo virsh list --all \| grep gl-runner` |
+| Log do runner | `journalctl -u gitlab-runner` |
+| Posições em uso | `sudo ls /run/evocode-gitlab-vm` |
+| Atualizar o runner | `sudo GL_RUNNER_VERSAO=X.Y.Z infra/gitlab-runner-vm/instalar.sh`: o pacote fica em `hold` |
 
 ## Custo
 
