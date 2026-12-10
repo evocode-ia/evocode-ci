@@ -15,17 +15,22 @@ workflow:
 
 stages: [validate, builder, images]
 
+# A varredura de segredo deste próprio repositório, pelo componente daqui
+# (cada merge request também testa o componente).
+include:
+  - local: templates/secret-scan.yml
+    inputs:
+      stage: validate
+
 # Componentes (templates/): YAML válido, `spec` com descrição em cada
 # entrada, nenhum `$[[ inputs.x ]]` sem declaração e nenhuma entrada morta.
-# Também dá ao merge request que só mexe em template um pipeline para
-# cumprir o "pipeline precisa passar".
+# Sem `changes`, de propósito: é o job que dá pipeline a todo merge request
+# (inclusive o só de documentação), e a trava "pipeline precisa passar" vale
+# em todos os projetos.
 componentes:
   stage: validate
   image: python:3.15.2-slim-trixie
   interruptible: true
-  rules:
-    - changes: [templates/**/*, scripts/check-components.py, .gitlab-ci.yml]
-    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
   script:
     - pip install --quiet --no-cache-dir --root-user-action=ignore PyYAML==6.0.4
     - python3 scripts/check-components.py
