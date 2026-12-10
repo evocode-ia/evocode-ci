@@ -321,9 +321,24 @@ pela memória, somando as VMs do Actions: cada uma usa até `GL_VM_RAM_MB` (padr
 
 Instaladores e testes nativos rodam em máquinas fixas, com executor shell e um job por vez (`concurrent = 1`,
 `run_untagged = false`): `win-evo-build-01 (windows)` (tag `evocode-windows`, `pwsh` como o usuário `Docker` da VM
-Windows 11 LTSC) e `mac-evo-build-01 (macos)` (tag `evocode-macos`, `bash` como LaunchAgent do usuário do Mac mini).
-Os dois são de instância e não protegidos; segredo de assinatura entra só por variável protegida e mascarada, em job
-de ref protegida. Não há VM descartável aqui: o checkout fica no disco entre jobs (`C:\gl\b`, `~/gl/b`), e o
+Windows 11 LTSC) e `mac-evo-build-01 (macos)` (tag `evocode-macos`, `bash` no usuário do Mac mini). Os dois são de
+instância e não protegidos. Assinatura e notarização rodam só nos runners protegidos da mesma máquina,
+`win-evo-build-01 (windows-sign)` e `mac-evo-build-01 (macos-sign)` (tags `evocode-windows-sign` e
+`evocode-macos-sign`, `access_level = ref_protected`), com variável protegida e mascarada. Eles dividem o usuário e o
+`concurrent = 1` com o runner de build: impedem que ref não protegida rode a assinatura, mas não que um job anterior
+deixe uma ferramenta adulterada no mesmo usuário; esse risco foi aceito.
+
+No Mac o GitLab fica na mesma sub-rede, e a privacidade de Rede Local do macOS barra LaunchAgent e, no macOS 27,
+também daemon com `UserName` de usuário comum ("no route to host"). Por isso o runner é o LaunchDaemon
+`infra/gitlab-runner-shell/cloud.evocode.gitlab-runner.plist`: o processo roda como root (fora da restrição, Apple
+TN3179) e os jobs como o usuário de build (`run --user`). Se o `git` do job ainda falhar ao conectar, libere o
+`gitlab-runner` em Ajustes do Sistema → Privacidade e Segurança → Rede Local, na sessão gráfica desse usuário.
+
+```bash
+sed -e "s#HOME_DO_USUARIO#$HOME#g" -e "s#USUARIO#$(id -un)#g" cloud.evocode.gitlab-runner.plist >/tmp/gl.plist
+sudo install -m 644 -o root -g wheel /tmp/gl.plist /Library/LaunchDaemons/cloud.evocode.gitlab-runner.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/cloud.evocode.gitlab-runner.plist
+``` Não há VM descartável aqui: o checkout fica no disco entre jobs (`C:\gl\b`, `~/gl/b`), e o
 `GIT_CLEAN_FLAGS` padrão (`-ffdx`) limpa o que o job anterior deixou no mesmo projeto.
 
 O que sobra entre projetos sai pela limpeza diária às 04:30, em `infra/gitlab-runner-shell/`:
