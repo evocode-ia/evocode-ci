@@ -1,0 +1,16 @@
+# Modelo para `gitlab-runner register --template-config`. O token entra pelo prompt do register, nunca aqui.
+[[runners]]
+  name = "nxt-build-ia (VM libvirt)"
+  executor = "custom"
+  # Um job por vez durante a transição: as VMs do Actions já ocupam a memória do host.
+  limit = 1
+  builds_dir = "/home/runner/builds"
+  cache_dir = "/home/runner/cache"
+  [runners.custom]
+    prepare_exec = "/opt/evocode-gitlab-vm/prepare.sh"
+    prepare_exec_timeout = 600
+    run_exec = "/opt/evocode-gitlab-vm/run.sh"
+    cleanup_exec = "/opt/evocode-gitlab-vm/cleanup.sh"
+    cleanup_exec_timeout = 300
+    graceful_kill_timeout = 120
+    force_kill_timeout = 60
