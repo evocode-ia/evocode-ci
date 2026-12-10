@@ -242,6 +242,7 @@ Repita depois de reiniciar o host, o Docker ou o Tailscale.
 |---|---|
 | Ver as VMs | `sudo virsh list --all` |
 | Ver um runner | `systemctl status ci-runner@1` e `journalctl -u ci-runner@1` |
+| Testar o isolamento | `sudo infra/gitlab-runner-vm/testar-isolamento.sh BLOQUEADOS LIBERADOS` (listas `IP:PORTA`): sobe uma VM pelo driver e tenta cada destino de dentro dela |
 | Atualizar o runner | Automático, mas volta à versão da imagem-base a cada job: refaça a imagem de tempos em tempos |
 | Limpar disco | Automático: o disco da VM é refeito a cada job |
 
@@ -294,11 +295,13 @@ sub-rede pública do host:
 sudo GL_RUNNER_VERSAO=19.6.2 CI_VM_WAN_LIBERADO_IPS="IP_DO_GITLAB" infra/gitlab-runner-vm/instalar.sh
 ```
 
-Crie o runner no GitLab (grupo → **Build → Runners → New group runner**) com as tags e registre colando o token no
-prompt, nunca na linha de comando:
+Crie o runner no GitLab com as tags. Como a VM é descartável, ele pode atender a instância inteira (**Admin → CI/CD →
+Runners → New instance runner**); um runner de grupo não vira de instância depois. Nome no padrão `<host> (<função>)`,
+por exemplo `nxt-build-ia (linux-vm)`. Registre colando o token no prompt, nunca na linha de comando, e troque o token
+logo depois se ele aparecer em algum lugar (`gitlab-runner reset-token --name NOME`):
 
 ```bash
-sudo gitlab-runner register --url https://GITLAB --executor custom --template-config /opt/evocode-gitlab-vm/config-template.toml
+sudo gitlab-runner register --url https://GITLAB --executor custom --template-config /opt/evocode-gitlab-vm/config-template.toml --name "nxt-build-ia (linux-vm)"
 ```
 
 `limit` no `config.toml` é quantas VMs sobem ao mesmo tempo, e `concurrent` precisa ser pelo menos isso. Dimensione
@@ -311,6 +314,7 @@ pela memória, somando as VMs do Actions: cada uma usa até `GL_VM_RAM_MB` (padr
 | Ver as VMs | `sudo virsh list --all \| grep gl-runner` |
 | Log do runner | `journalctl -u gitlab-runner` |
 | Posições em uso | `sudo ls /run/evocode-gitlab-vm` |
+| Testar o isolamento | `sudo infra/gitlab-runner-vm/testar-isolamento.sh BLOQUEADOS LIBERADOS` (listas `IP:PORTA`): sobe uma VM pelo driver e tenta cada destino de dentro dela |
 | Atualizar o runner | `sudo GL_RUNNER_VERSAO=X.Y.Z infra/gitlab-runner-vm/instalar.sh`: o pacote fica em `hold` |
 
 ## Custo
