@@ -67,6 +67,7 @@ Desde 09/12/2026 a fonte da verdade é o GitLab próprio (`gitlab.evocode.cloud`
 |---|---|---|
 | [`laravel-ci`](templates/laravel-ci.yml) | `laravel-ci.yml` | Roda na imagem de CI `php:<php>-node<node>` deste projeto, sem `setup-php` por job; MySQL por `services` |
 | [`publish-image`](templates/publish-image.yml) | `publish-image.yml` | BuildKit rootless (o runner não tem privileged nem Docker); cache no registry do GitLab; `tags` aceita `$SHA7` e variáveis |
+| [`secret-scan`](templates/secret-scan.yml) | — (só GitLab, desde a 1.3.0) | Varredura de segredo (gitleaks fixado por SHA-256) para qualquer repositório, sozinho ou junto de outra CI; roda em todo pipeline que o inclui |
 
 ```yaml
 include:
@@ -87,6 +88,12 @@ Ele roda o gitleaks, em versão fixada e conferido por SHA-256, sobre a árvore 
 commits novos da mudança (MR contra a branch alvo; tag contra a tag anterior; push contra o commit
 anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto quando existem. Vem desligado:
 ligar acrescenta um gate que reprova a pipeline quando acha segredo.
+
+Para repositório sem CI, ou que não é Laravel, o componente `secret-scan` traz o mesmo job
+`segredos` (exemplo de uso no cabeçalho de [`templates/secret-scan.yml`](templates/secret-scan.yml)).
+Projeto cuja CI herdada ainda não pode rodar aqui pode apontar o "CI/CD configuration file" para
+`ci/secret-scan-only.yml@evocode-ia/plataforma/ci-templates`, que roda só a varredura. Os dois
+exigem que quem dispara o pipeline consiga ler este projeto.
 
 Os workflows do Actions continuam neste repositório para quem ainda chama `uses:` pelo GitHub.
 
