@@ -82,6 +82,12 @@ As imagens que os componentes usam são construídas pelo `.gitlab-ci.yml` deste
 a este projeto, o que permite baixar as imagens. Versões são tags SemVer sem `v` (`1.0.0`), as que o
 `include: component` aceita.
 
+Varredura de segredo (desde a 1.2.0): `secret-scan: true` liga o job `segredos` do `laravel-ci`.
+Ele roda o gitleaks, em versão fixada e conferido por SHA-256, sobre a árvore versionada e sobre os
+commits novos da mudança (MR contra a branch alvo; tag contra a tag anterior; push contra o commit
+anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto quando existem. Vem desligado:
+ligar acrescenta um gate que reprova a pipeline quando acha segredo.
+
 Os workflows do Actions continuam neste repositório para quem ainda chama `uses:` pelo GitHub.
 
 ## Destaques
