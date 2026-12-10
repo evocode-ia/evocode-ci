@@ -39,6 +39,7 @@ spec:
       description: Nome do job. Mude quando o projeto publica mais de uma imagem.
       default: publish-image
     stage:
+      description: Estágio onde o job de publicação entra.
       default: deploy
     registry:
       description: "`docker.io` (padrão) ou `gitlab` (registry desta instância, com o token do job)."
@@ -50,8 +51,10 @@ spec:
       description: Usuário do Docker Hub. NÃO é segredo.
       default: $DOCKERHUB_USERNAME
     context:
+      description: Contexto do build, relativo à raiz do repositório.
       default: "."
     file:
+      description: Caminho do Dockerfile.
       default: ./Dockerfile
     platforms:
       description: Declarado, não herdado do runner — os nós de produção são amd64.
@@ -66,8 +69,10 @@ spec:
       description: "`namespace/repo` cuja descrição no Docker Hub é atualizada a partir do README. Vazio desliga."
       default: ""
     short-description:
+      description: Descrição curta do repositório no Docker Hub (só quando `description-repository` está preenchido; vazio não mexe).
       default: ""
     readme-filepath:
+      description: README enviado como descrição do repositório no Docker Hub (só quando `description-repository` está preenchido).
       default: ./README.md
     cache-scope:
       description: Escopo próprio do cache; o job só lê o que ele mesmo escreveu.

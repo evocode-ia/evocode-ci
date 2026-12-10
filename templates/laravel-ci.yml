@@ -90,6 +90,16 @@ spec:
     mysql-database:
       description: Nome do banco criado no serviço. Tem que bater com o DB_DATABASE do phpunit.xml.
       default: testing
+    secret-scan:
+      description: Varredura de segredo (gitleaks) no job `segredos`, sobre a árvore versionada e sobre os commits novos (MR contra a branch alvo; tag contra a tag anterior; push contra o commit anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto, se existirem.
+      type: boolean
+      default: false
+    gitleaks-version:
+      description: Versão do gitleaks. Trocar exige trocar o gitleaks-sha256 junto.
+      default: "8.30.1"
+    gitleaks-sha256:
+      description: SHA-256 do gitleaks_<versão>_linux_x64.tar.gz da release oficial. O job confere antes de executar.
+      default: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 ---
 
 .laravel-ci-base:
@@ -261,3 +271,57 @@ testes-mysql:
     MYSQL_DATABASE: $[[ inputs.mysql-database ]]
   rules:
     - if: '"$[[ inputs.mysql ]]" == "true"'
+
+# Varredura de segredo. Roda na mesma imagem de CI, sem composer nem npm: só
+# git, curl e o binário do gitleaks, conferido por checksum antes de rodar.
+segredos:
+  image: $[[ inputs.image-repository ]]:$[[ inputs.php-version ]]-node$[[ inputs.node-version ]]
+  stage: $[[ inputs.stage ]]
+  interruptible: true
+  timeout: 10m
+  variables:
+    # O intervalo de commits precisa da base (alvo do MR, tag anterior,
+    # commit anterior do push); num clone raso ela pode não existir.
+    GIT_DEPTH: "0"
+    GITLEAKS_VERSION: "$[[ inputs.gitleaks-version ]]"
+    GITLEAKS_SHA256: "$[[ inputs.gitleaks-sha256 ]]"
+  rules:
+    - if: '"$[[ inputs.secret-scan ]]" == "true"'
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - |
+      dir=$(mktemp -d)
+      curl -fsSLo "$dir/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+      echo "${GITLEAKS_SHA256}  $dir/gitleaks.tar.gz" | sha256sum -c -
+      tar -xzf "$dir/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+      gitleaks version
+    # Árvore: só o que está versionado (git archive), sem .git, vendor nem
+    # node_modules. O .gitleaks.toml do projeto vai junto e é achado ali; o
+    # .gitleaksignore é lido da raiz do checkout.
+    - |
+      arvore=$(mktemp -d)
+      git archive HEAD | tar -x -C "$arvore"
+      echo "==> gitleaks: árvore versionada"
+      # Caminho relativo ("."): as impressões digitais do .gitleaksignore
+      # ficam iguais às de quem roda `gitleaks dir .` na raiz do projeto.
+      (cd "$arvore" && gitleaks dir . --gitleaks-ignore-path "$CI_PROJECT_DIR" --redact --no-banner --exit-code 1)
+    # Commits novos: um segredo apagado no commit seguinte continua no
+    # histórico, e a árvore sozinha não vê.
+    - |
+      zero="0000000000000000000000000000000000000000"
+      base=""
+      if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then
+        git fetch --quiet origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+        base=$(git merge-base "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" HEAD)
+      elif [ -n "${CI_COMMIT_TAG:-}" ]; then
+        git fetch --quiet --tags origin
+        base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "${CI_COMMIT_SHA}^" 2>/dev/null || true)
+      elif [ -n "${CI_COMMIT_BEFORE_SHA:-}" ] && [ "$CI_COMMIT_BEFORE_SHA" != "$zero" ] && git cat-file -e "${CI_COMMIT_BEFORE_SHA}^{commit}" 2>/dev/null; then
+        base="$CI_COMMIT_BEFORE_SHA"
+      fi
+      if [ -z "$base" ]; then
+        echo "Sem base para comparar (primeira tag, pipeline manual ou push sem commit anterior): só a árvore foi varrida."
+      else
+        echo "==> gitleaks: commits ${base}..HEAD"
+        gitleaks git "$CI_PROJECT_DIR" --log-opts="${base}..HEAD" --redact --no-banner --exit-code 1
+      fi
