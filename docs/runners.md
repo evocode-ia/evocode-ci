@@ -360,6 +360,14 @@ outras redes do Docker e do libvirt, tailnet, a faixa pública da casa e os Prox
 inteira, inclusive o runner do Actions. O macOS não tem isolamento de rede: o runner roda como o usuário do Mac, e o
 `pf` só filtra por usuário.
 
+## GitLab CI: capacidade dos runners docker
+
+O `srv-evo-gitlab-runner-01` (16 núcleos, 62 GB) roda `concurrent = 7`: `docker` com `limit = 5` (3 CPU e 10 GB por
+job, núcleos 0-11), `docker-build` com `limit = 1` (3 CPU, 8 GB) e `e2e` com `limit = 1` (4 CPU, 12 GB, núcleos
+12-15). `request_concurrency` é 3 no `docker` e 2 nos outros dois: com 1, o long polling do GitLab segura a próxima
+busca de job e a fila cresce mesmo com vaga livre (o runner avisa "Long polling issues detected" ao recarregar). Em
+10/12/2026 a fila média do `docker` era de 15 min (p90 de 30 min) com `limit = 3` e `request_concurrency = 1`.
+
 ## GitLab CI: isolamento dos runners docker
 
 Os jobs dos runners docker do `srv-evo-gitlab-runner-01` (`docker`, `docker-build`, `e2e`) passam por
