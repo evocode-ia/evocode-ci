@@ -113,6 +113,11 @@ spec:
         files: ["$[[ inputs.working-directory ]]/package-lock.json"]
       paths: [.cache/npm]
   before_script:
+    # O executor docker reaproveita o diretório do build entre jobs. Depois que
+    # o `testes` passa o checkout para o usuário `ci`, o próximo job (root)
+    # encontra o repositório com outro dono, e o git recusa ("dubious
+    # ownership") — o gate de baseline quebrava assim.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - if [ -n "$EXTRA_EXTENSIONS" ]; then install-php-extensions $EXTRA_EXTENSIONS; fi
     - cd "$LARAVEL_DIR"
     - composer install --prefer-dist --no-progress
