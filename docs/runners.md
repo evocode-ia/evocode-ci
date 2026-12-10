@@ -355,7 +355,7 @@ O que sobra entre projetos sai pela limpeza diária às 04:30, em `infra/gitlab-
 | Windows | `C:\GitLab-Runner\limpeza.ps1` | tarefa agendada `GitLab Runner - limpeza`, como SYSTEM | `C:\GitLab-Runner\limpeza.log` |
 | macOS | `~/gitlab-runner/limpeza.sh` | LaunchAgent `cloud.evocode.gitlab-runner-limpeza` | `~/gitlab-runner/limpeza.log` |
 
-A limpeza apaga o checkout sem job há 7 dias e o arquivo de cache com mais de 14 dias. Se o disco continuar abaixo
+A limpeza apaga o checkout sem job há 7 dias e, no cache (`C:\gl\c`, `~/gl/c`), cada pasta de topo inteira quando nem ela nem nada dentro dela mudou em 14 dias: target do cargo e ferramenta baixada saem juntos, nunca pela metade. Job que reusa uma pasta de cache sem escrever nela (ferramenta extraída) dá `touch` nela para marcar o uso. Se o disco continuar abaixo
 do mínimo (20 GB no Windows, 15 GB no Mac), apaga os checkouts mais antigos, poupando o que teve job nas últimas 3
 horas. Não toca em nada fora das pastas do runner. O relógio da VM Windows precisa estar no fuso de Brasília, ou as
 04:30 caem no horário de trabalho.

@@ -2,7 +2,7 @@
 # Limpeza automática do runner shell do GitLab no macOS (mac-evo-build-01).
 # Roda todo dia pelo LaunchAgent cloud.evocode.gitlab-runner-limpeza. Apaga:
 #   1. checkouts em BUILDS sem job há DIAS_SEM_USO dias (o job faz fetch, que atualiza .git/FETCH_HEAD);
-#   2. arquivos de CACHE sem uso há DIAS_CACHE dias;
+#   2. pastas de topo de CACHE sem nenhuma mudança há DIAS_CACHE dias (inteiras);
 #   3. se o disco ainda tiver menos de LIVRE_MIN_GB livres, os checkouts mais antigos, um a um,
 #      poupando o que teve job nas últimas 3 horas (pode estar rodando agora).
 # Não mexe em nada fora de BUILDS e CACHE.
@@ -47,9 +47,14 @@ while IFS=$'\t' read -r uso d; do
   ((uso < limite)) && apaga "$d" "sem job desde $(date -r "$uso" +%Y-%m-%d)"
 done <"$lista"
 
-n=$(find "$CACHE" -type f -mtime +"$DIAS_CACHE" -print 2>/dev/null | wc -l | tr -d ' ')
-find "$CACHE" -type f -mtime +"$DIAS_CACHE" -delete 2>/dev/null
-((n > 0)) && registra "cache: $n arquivo(s) com mais de $DIAS_CACHE dias"
+# Cache: cada entrada de topo (pasta de target, ferramenta baixada, cache do runner por grupo) sai inteira quando nem
+# ela nem nada dentro dela mudou em DIAS_CACHE dias. Apagar arquivo a arquivo quebraria target do cargo e ferramenta
+# extraída (que guarda a data do pacote): o job que reusa uma pasta dá `touch` nela.
+for e in "$CACHE"/* "$CACHE"/.[!.]*; do
+  [[ -e $e ]] || continue
+  [[ -n $(find "$e" -mtime -"$DIAS_CACHE" -print -quit 2>/dev/null) ]] && continue
+  apaga "$e" "cache sem uso há $DIAS_CACHE dias"
+done
 
 if (($(livre_gb) < LIVRE_MIN_GB)); then
   recente=$((agora - 3 * 3600))
