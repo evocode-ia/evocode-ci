@@ -1,5 +1,11 @@
 # Runners próprios
 
+> **GitHub Actions aposentado em 10/12/2026.** O CI roda no GitLab da casa (seções "GitLab CI" abaixo). O Actions do
+> `routerdeck-src` foi desligado, os runners self-hosted (`mac-mini`, `win-ltsc` e o ciclo `ci-runner@1..3`) foram
+> removidos do GitHub e das máquinas, e `ci-runner@.service`, `ci-runner-ciclo` e `runners.env` saíram do host. Ficam
+> a imagem-base, a rede `ci-runners`, o `ci-runner-firewall` e a chave das VMs, que o runner `linux-vm` do GitLab usa.
+> As seções sobre o Actions ficam como histórico do desenho.
+
 Os builds rodam em máquinas nossas, pelo próprio GitHub Actions: os workflows, a aba Actions e os checks do PR
 continuam iguais. Só muda o `runs-on`. **Cada job roda em uma VM nova, descartada ao final.** O motivo está na
 [ADR 0001](adr/0001-runners-proprios.md).
@@ -128,7 +134,7 @@ comprometida, e o estrago precisa ficar nela e acabar com ela.
 | Nada passa de um job para o outro | Disco novo a cada job, a partir de imagem somente leitura |
 | Sem credencial de registro na VM | Só uma configuração de uso único, entregue pela entrada padrão |
 | Sem acesso ao host | VM separada, sem arquivo do host; tabela `nft` `ci_vm` |
-| Sem acesso à rede local e à tailnet | A mesma tabela bloqueia redes privadas, `100.64.0.0/10`, metadata, IPv6 e a sub-rede pública do host |
+| Sem acesso à rede local e à tailnet | A mesma tabela bloqueia redes privadas, `100.64.0.0/10`, metadata, IPv6 e a sub-rede pública do host. Exceção opcional: IPs em `/etc/evocode-ci/firewall.env` (`CI_VM_WAN_LIBERADO_IPS`), só TCP e só nas portas de `CI_VM_WAN_LIBERADO_PORTAS` (padrão 443), para o GitLab quando ele está na mesma sub-rede |
 | Sem acesso entre as VMs | Portas isoladas na bridge (`port isolated`) e IP e MAC amarrados por porta (`ci_vm_l2`) |
 | Sem assumir outra VM | `ci_vm_l2` descarta MAC, ARP e IP de origem que não sejam os da própria porta |
 | Teto de conexões por VM | Protege a tabela de conexões, que é compartilhada com o host |
@@ -222,6 +228,7 @@ Os runners não guardam nada que precise ser levado, então não há backup a re
 
 De dentro de uma VM, cada comando abaixo precisa falhar. Use um endereço real de cada tipo: o host pela bridge e pelo
 IP público, uma porta publicada pelo Docker do host, uma máquina da tailnet, um vizinho da sub-rede pública e outra VM.
+Com exceção em `firewall.env`, teste também o IP liberado em outra porta (precisa falhar) e na 443 (precisa conectar).
 
 ```bash
 timeout 4 bash -c 'exec 3<>/dev/tcp/ENDERECO/PORTA' && echo VAZOU || echo bloqueado
@@ -241,6 +248,7 @@ Repita depois de reiniciar o host, o Docker ou o Tailscale.
 |---|---|
 | Ver as VMs | `sudo virsh list --all` |
 | Ver um runner | `systemctl status ci-runner@1` e `journalctl -u ci-runner@1` |
+| Testar o isolamento | `sudo infra/gitlab-runner-vm/testar-isolamento.sh BLOQUEADOS LIBERADOS` (listas `IP:PORTA`): sobe uma VM pelo driver e tenta cada destino de dentro dela |
 | Atualizar o runner | Automático, mas volta à versão da imagem-base a cada job: refaça a imagem de tempos em tempos |
 | Limpar disco | Automático: o disco da VM é refeito a cada job |
 
@@ -256,6 +264,134 @@ Repita depois de reiniciar o host, o Docker ou o Tailscale.
 | Teste de frontend falha por tempo, às vezes | O host está sob carga, porque os runners dividem a CPU com o desenvolvimento e outras VMs. Medido com load acima de 15: 3 de 1553 testes estouraram 5 s. Repita o job; se for frequente, reduza runners ou aumente o limite de tempo no projeto |
 | `startup_failure`, sem job criado | Cobrança da organização. O erro só aparece na página do run, na web: confira **Payment information** |
 | VM sem internet | `sudo systemctl restart ci-runner-firewall`; depois, `sudo virsh net-list` |
+
+## GitLab CI: executor custom
+
+O mesmo host atende o GitLab, com o GitLab Runner e um executor custom (modelo: `docs/executors/custom_examples/libvirt.md`
+do GitLab Runner). A VM é a mesma do Actions: imagem-base, rede, firewall, chaves e amarração de IP por porta. Muda
+quem cria e destrói a VM: o próprio runner, a cada job, em vez do serviço `ci-runner@N`.
+
+| Peça | Onde | O que faz |
+|---|---|---|
+| `infra/gitlab-runner-vm/instalar.sh` | Roda no host | Instala o pacote `gitlab-runner` em versão fixa, o driver em `/opt/evocode-gitlab-vm` e as exceções do firewall |
+| `prepare.sh` | `prepare_exec` | Reserva uma posição livre, cria a VM `gl-runner-NN` sobre a imagem-base e copia para ela o `gitlab-runner` do host (artefatos e cache) |
+| `run.sh` | `run_exec` | Manda o script de cada etapa pela entrada padrão do SSH e roda como `runner` (sudo sem senha e grupo `docker`) |
+| `cleanup.sh` | `cleanup_exec` | Destrói a VM, apaga o disco e libera a posição |
+| `limpa-orfas.sh` | `ExecStartPre` do serviço | Destrói VM que sobrou de um job interrompido por parada do serviço |
+
+**Posições:** cada VM usa uma posição de 1 a 10 da rede `ci-runners` (porta `civmNN`, MAC e IP `.9+N`). As do GitLab
+ficam em `GL_VM_POSICOES` (`/etc/evocode-ci/gitlab-vm.env`, padrão `7 8 9 10`), e o `prepare.sh` recusa uma posição
+cujo `ci-runner@N` esteja habilitado: Actions e GitLab nunca pegam a mesma VM.
+
+**O job roda direto na VM**, em shell, como no Actions: `image:` e `services:` do `.gitlab-ci.yml` não valem neste
+executor. Para um contêiner, use o Docker da VM no próprio script.
+
+**Sem cache entre jobs:** o cache do GitLab fica dentro da VM e vai embora com ela. Cache persistente pede cache
+distribuído (S3) no `config.toml`.
+
+**O token `glrt-` fica só no host**, em `/etc/gitlab-runner/config.toml` (root, modo 600). O serviço roda como root,
+porque cria as VMs; o job nunca roda no host.
+
+### Instalar
+
+O `infra/runner-vm/instalar.sh` precisa ter rodado antes. Use a versão do servidor GitLab e o IP dele, se estiver na
+sub-rede pública do host:
+
+```bash
+sudo GL_RUNNER_VERSAO=19.6.2 CI_VM_WAN_LIBERADO_IPS="IP_DO_GITLAB" infra/gitlab-runner-vm/instalar.sh
+```
+
+Crie o runner no GitLab com as tags. Como a VM é descartável, ele pode atender a instância inteira (**Admin → CI/CD →
+Runners → New instance runner**); um runner de grupo não vira de instância depois. Nome no padrão `<máquina> (<função>)`, com a máquina em `<tipo>-<empresa>-<serviço>-<NN>`,
+por exemplo `srv-evo-build-01 (linux-vm)`. Registre colando o token no prompt, nunca na linha de comando, e troque o token
+logo depois se ele aparecer em algum lugar (`gitlab-runner reset-token --name NOME`):
+
+```bash
+sudo gitlab-runner register --url https://GITLAB --executor custom --template-config /opt/evocode-gitlab-vm/config-template.toml --name "srv-evo-build-01 (linux-vm)"
+```
+
+`limit` no `config.toml` é quantas VMs sobem ao mesmo tempo, e `concurrent` precisa ser pelo menos isso. Dimensione
+pela memória: cada VM usa até `GL_VM_RAM_MB` (padrão 10 GB), e o processo do QEMU passa disso com o cache de disco. O
+`srv-evo-build-01` (62 GB) roda `limit = 2` (posições 7 e 8) com `request_concurrency = 2`, porque divide a memória com
+a VM Windows (16 GB), os contêineres de desenvolvimento e o `/tmp`, que é tmpfs de 32 GB em RAM. Em 10/12/2026, com
+`limit = 4`, o host entrou em OOM: o kernel matou a VM Windows e o runner perdeu o buffer de log dos jobs em `/tmp`, que
+o GitLab encerrou depois por `no_updates_running`. As VMs do Actions eram menores (até 2 GB), então a conta antiga não vale.
+
+### Operar
+
+| Tarefa | Como |
+|---|---|
+| Ver as VMs | `sudo virsh list --all \| grep gl-runner` |
+| Log do runner | `journalctl -u gitlab-runner` |
+| Posições em uso | `sudo ls /run/evocode-gitlab-vm` |
+| Testar o isolamento | `sudo infra/gitlab-runner-vm/testar-isolamento.sh BLOQUEADOS LIBERADOS` (listas `IP:PORTA`): sobe uma VM pelo driver e tenta cada destino de dentro dela |
+| Atualizar o runner | `sudo GL_RUNNER_VERSAO=X.Y.Z infra/gitlab-runner-vm/instalar.sh`: o pacote fica em `hold` |
+
+## GitLab CI: runners shell de Windows e macOS
+
+Instaladores e testes nativos rodam em máquinas fixas, com executor shell e um job por vez (`concurrent = 1`,
+`run_untagged = false`): `win-evo-build-01 (windows)` (tag `evocode-windows`, `pwsh` como o usuário `Docker` da VM
+Windows 11 LTSC) e `mac-evo-build-01 (macos)` (tag `evocode-macos`, `bash` no usuário do Mac mini). Os dois são de
+instância e não protegidos. Assinatura e notarização rodam só nos runners protegidos da mesma máquina,
+`win-evo-build-01 (windows-sign)` e `mac-evo-build-01 (macos-sign)` (tags `evocode-windows-sign` e
+`evocode-macos-sign`, `access_level = ref_protected`), com variável protegida e mascarada. Eles dividem o usuário e o
+`concurrent = 1` com o runner de build: impedem que ref não protegida rode a assinatura, mas não que um job anterior
+deixe uma ferramenta adulterada no mesmo usuário; esse risco foi aceito.
+
+No Mac o GitLab fica na mesma sub-rede, e a privacidade de Rede Local do macOS barra LaunchAgent e, no macOS 27,
+também daemon com `UserName` de usuário comum ("no route to host"). Por isso o runner é o LaunchDaemon
+`infra/gitlab-runner-shell/cloud.evocode.gitlab-runner.plist`: o processo roda como root (fora da restrição, Apple
+TN3179) e os jobs como o usuário de build (`run --user`). Se o `git` do job ainda falhar ao conectar, libere o
+`gitlab-runner` em Ajustes do Sistema → Privacidade e Segurança → Rede Local, na sessão gráfica desse usuário.
+
+```bash
+sed -e "s#HOME_DO_USUARIO#$HOME#g" -e "s#USUARIO#$(id -un)#g" cloud.evocode.gitlab-runner.plist >/tmp/gl.plist
+sudo install -m 644 -o root -g wheel /tmp/gl.plist /Library/LaunchDaemons/cloud.evocode.gitlab-runner.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/cloud.evocode.gitlab-runner.plist
+``` Não há VM descartável aqui: o checkout fica no disco entre jobs (`C:\gl\b`, `~/gl/b`), e o
+`GIT_CLEAN_FLAGS` padrão (`-ffdx`) limpa o que o job anterior deixou no mesmo projeto.
+
+O que sobra entre projetos sai pela limpeza diária às 04:30, em `infra/gitlab-runner-shell/`:
+
+| Máquina | Script | Agendamento | Log |
+|---|---|---|---|
+| Windows | `C:\GitLab-Runner\limpeza.ps1` | tarefa agendada `GitLab Runner - limpeza`, como SYSTEM | `C:\GitLab-Runner\limpeza.log` |
+| macOS | `~/gitlab-runner/limpeza.sh` | LaunchAgent `cloud.evocode.gitlab-runner-limpeza` | `~/gitlab-runner/limpeza.log` |
+
+A limpeza apaga o checkout sem job há 7 dias e, no cache (`C:\gl\c`, `~/gl/c`), cada pasta de topo inteira quando nem ela nem nada dentro dela mudou em 14 dias: target do cargo e ferramenta baixada saem juntos, nunca pela metade. Job que reusa uma pasta de cache sem escrever nela (ferramenta extraída) dá `touch` nela para marcar o uso. Se o disco continuar abaixo
+do mínimo (20 GB no Windows, 15 GB no Mac), apaga os checkouts mais antigos, poupando o que teve job nas últimas 3
+horas. Não toca em nada fora das pastas do runner. O relógio da VM Windows precisa estar no fuso de Brasília, ou as
+04:30 caem no horário de trabalho.
+
+A VM Windows tem rede isolada: o contêiner `win-evo-build-01` fica na rede Docker `win-ci` (bridge `br-win-ci`,
+172.31.77.0/29), e `infra/gitlab-runner-shell/win-firewall.nft`, carregado no host por
+`evocode-ci-win-firewall.service`, deixa a VM sair só para a internet pública e para o GitLab em TCP 443. Host, LAN,
+outras redes do Docker e do libvirt, tailnet, a faixa pública da casa e os Proxmox ficam bloqueados; vale para a VM
+inteira, inclusive o runner do Actions. O macOS não tem isolamento de rede: o runner roda como o usuário do Mac, e o
+`pf` só filtra por usuário.
+
+## GitLab CI: capacidade dos runners docker
+
+O `srv-evo-gitlab-runner-01` (16 núcleos, 62 GB) roda `concurrent = 7`: `docker` com `limit = 5` (3 CPU e 10 GB por
+job, núcleos 0-11), `docker-build` com `limit = 1` (3 CPU, 8 GB) e `e2e` com `limit = 1` (4 CPU, 12 GB, núcleos
+12-15). `request_concurrency` é 3 no `docker` e 2 nos outros dois: com 1, o long polling do GitLab segura a próxima
+busca de job e a fila cresce mesmo com vaga livre (o runner avisa "Long polling issues detected" ao recarregar). Em
+10/12/2026 a fila média do `docker` era de 15 min (p90 de 30 min) com `limit = 3` e `request_concurrency = 1`.
+
+## GitLab CI: isolamento dos runners docker
+
+Os jobs dos runners docker do `srv-evo-gitlab-runner-01` (`docker`, `docker-build`, `e2e`) passam por
+`infra/gitlab-runner-docker/firewall.nft`, carregado por `evocode-ci-docker-firewall.service` numa tabela própria
+(`inet evocode_ci`), que o Docker não toca. O contêiner do job sai para a internet pública e para o GitLab/registry
+em TCP 443; host, LAN, tailnet, a faixa pública da casa e os Proxmox ficam bloqueados. Contêineres na mesma bridge
+(o job e seus `services:`) seguem se falando. Um job que precise de algo interno falha de propósito: o caminho é
+expor o serviço na internet com autenticação ou rodar o job em outro lugar.
+
+```bash
+sudo install -m 644 infra/gitlab-runner-docker/firewall.nft /etc/evocode-ci/docker-firewall.nft
+sudo install -m 644 infra/gitlab-runner-docker/evocode-ci-docker-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now evocode-ci-docker-firewall
+```
 
 ## Custo
 

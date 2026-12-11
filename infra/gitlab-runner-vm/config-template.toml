@@ -1,0 +1,18 @@
+# Modelo para `gitlab-runner register --template-config`. O token entra pelo prompt do register, nunca aqui.
+[[runners]]
+  name = "srv-evo-build-01 (linux-vm)"
+  executor = "custom"
+  # Duas VMs ao mesmo tempo (posições 7 e 8 de GL_VM_POSICOES), até GL_VM_RAM_MB cada. Com 4, somadas à VM
+  # Windows (16 GB) e ao /tmp em tmpfs, o host de 62 GB entrou em OOM (10/12/2026).
+  limit = 2
+  request_concurrency = 2
+  builds_dir = "/home/runner/builds"
+  cache_dir = "/home/runner/cache"
+  [runners.custom]
+    prepare_exec = "/opt/evocode-gitlab-vm/prepare.sh"
+    prepare_exec_timeout = 600
+    run_exec = "/opt/evocode-gitlab-vm/run.sh"
+    cleanup_exec = "/opt/evocode-gitlab-vm/cleanup.sh"
+    cleanup_exec_timeout = 300
+    graceful_kill_timeout = 120
+    force_kill_timeout = 60
