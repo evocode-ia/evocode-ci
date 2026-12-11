@@ -29,6 +29,8 @@ VCPUS="${CI_VM_VCPUS:-6}"
 RAM_MB="${CI_VM_RAM_MB:-10240}"
 # Acima disto a VM é destruída, com ou sem job: o limite de um job no GitHub é de 5 dias, mas aqui nenhum precisa disso.
 VIDA_MAX_S="${CI_VM_VIDA_MAX_S:-28800}"
+# Quantas respostas 404, sem um 200 no meio (uma consulta a cada 30 s, mais ou menos), provam que o runner saiu do GitHub.
+AUSENCIAS_MAX=3
 SSH=(ssh -i /etc/evocode-ci/vm_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes
   -o UserKnownHostsFile=/etc/evocode-ci/vm_known_hosts -o ConnectTimeout=5
   -o ServerAliveInterval=30 -o ServerAliveCountMax=6 "ci@$IP")
@@ -51,6 +53,29 @@ RUNNER_ID=""
 remove_runner() {
   [[ -n "$RUNNER_ID" ]] && gh_api -X DELETE "orgs/$CI_ORG/actions/runners/$RUNNER_ID" >/dev/null
   RUNNER_ID=""
+}
+# Diz se o runner saiu mesmo do GitHub. Só 404 conta: erro 5xx, limite de uso ou falta de rede não provam nada, e
+# destruir a VM por isso derruba um job em andamento. Um 200 zera a conta; resposta sem conclusão não soma nem zera.
+AUSENCIAS=0
+runner_sumiu() {
+  local resposta http
+  resposta="$(gh_api -i "orgs/$CI_ORG/actions/runners/$RUNNER_ID")"
+  http="sem resposta"
+  [[ "$resposta" =~ ^HTTP/[0-9.]+\ ([0-9]{3}) ]] && http="${BASH_REMATCH[1]}"
+  case "$http" in
+    200) AUSENCIAS=0 ;;
+    404)
+      # Credencial sem permissão também dá 404: só vale se o GitHub ainda atende esta credencial.
+      if gh_api "orgs/$CI_ORG/actions/runner-groups" --jq '.total_count' >/dev/null; then
+        AUSENCIAS=$(( AUSENCIAS + 1 ))
+        echo "aviso: o GitHub não conhece o runner de $VM ($AUSENCIAS de $AUSENCIAS_MAX)." >&2
+      else
+        echo "aviso: 404 para o runner de $VM, mas a credencial não foi confirmada; ignorado." >&2
+      fi
+      ;;
+    *) echo "aviso: não consegui conferir o runner de $VM no GitHub (HTTP: $http); a VM segue." >&2 ;;
+  esac
+  (( AUSENCIAS >= AUSENCIAS_MAX ))
 }
 encerra() {
   virsh destroy "$VM" >/dev/null 2>&1
@@ -133,6 +158,7 @@ while true; do
   unset JIT RESPOSTA
   INICIO=$SECONDS
   VOLTA=0
+  AUSENCIAS=0
   while kill -0 "$SSH_PID" 2>/dev/null; do
     if [[ "$(virsh domstate "$VM" 2>/dev/null)" != "running" ]] || ! firewall_ok; then
       break
@@ -144,11 +170,9 @@ while true; do
     # O runner some do GitHub ao fim do job. Se a VM continuar de pé depois disso, um job a está segurando.
     VOLTA=$(( VOLTA + 1 ))
     if (( VOLTA % 6 == 0 )); then
-      if ! gh_api "orgs/$CI_ORG/actions/runners/$RUNNER_ID" --jq .id >/dev/null; then
-        if gh_api "orgs/$CI_ORG/actions/runner-groups" --jq '.total_count' >/dev/null; then
-          echo "aviso: o runner de $VM saiu do GitHub e a VM seguia de pé; destruindo." >&2
-          break
-        fi
+      if runner_sumiu; then
+        echo "aviso: o runner de $VM saiu do GitHub e a VM seguia de pé; destruindo." >&2
+        break
       fi
     fi
     sleep 5 &

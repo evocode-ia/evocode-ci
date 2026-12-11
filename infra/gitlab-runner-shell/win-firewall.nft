@@ -1,0 +1,40 @@
+#!/usr/sbin/nft -f
+# Isolamento de rede da VM Windows de CI (contêiner win-evo-build-01, bridge própria br-win-ci) no host
+# srv-evo-build-01. A VM sai para a internet pública e para o GitLab/registry só em TCP 443. Não alcança o host,
+# a LAN privada, as outras redes do Docker e do libvirt, a tailnet, a faixa pública da casa nem os Proxmox.
+# Entrada pelas portas publicadas em 127.0.0.1 (SSH 2222, RDP 3389, console 8006) segue funcionando: a resposta
+# é tráfego estabelecido. Carregada por evocode-ci-win-firewall.service.
+
+define BRIDGE = "br-win-ci"
+define GITLAB = { 138.99.162.112 }
+define BLOQUEADOS = {
+  0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16,
+  224.0.0.0/3,
+  138.99.162.96/27,
+  138.99.163.34, 187.0.236.253
+}
+
+table inet evocode_win_ci
+delete table inet evocode_win_ci
+table inet evocode_win_ci {
+  chain saida_vm {
+    ct state established,related accept
+    ip daddr $GITLAB tcp dport 443 accept
+    ip daddr $BLOQUEADOS counter drop
+    oifname "tailscale0" counter drop
+    meta nfproto ipv6 counter drop
+    accept
+  }
+
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    iifname $BRIDGE oifname != $BRIDGE jump saida_vm
+  }
+
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname $BRIDGE ct state established,related accept
+    iifname $BRIDGE meta l4proto { tcp, udp } th dport 53 accept
+    iifname $BRIDGE counter drop
+  }
+}

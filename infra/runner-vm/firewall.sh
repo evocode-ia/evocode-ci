@@ -16,6 +16,19 @@ set -euo pipefail
 BR="${CI_VM_BRIDGE:-virbr-ci}"
 NET="${CI_VM_NET:-10.77.0.0/24}"
 GW="${CI_VM_GATEWAY:-10.77.0.1}"
+# Exceções na sub-rede pública do host, que fica bloqueada: só TCP, só os IPs e as portas daqui. Uso: o servidor de
+# CI (GitLab e registry) na mesma sub-rede. Vem de /etc/evocode-ci/firewall.env, fora do repositório, que é público.
+#   CI_VM_WAN_LIBERADO_IPS="IP1 IP2"   CI_VM_WAN_LIBERADO_PORTAS="443"
+# shellcheck disable=SC1091
+[[ -r /etc/evocode-ci/firewall.env ]] && source /etc/evocode-ci/firewall.env
+LIB_IPS="${CI_VM_WAN_LIBERADO_IPS:-}"
+LIB_PORTAS="${CI_VM_WAN_LIBERADO_PORTAS:-443}"
+for v in $LIB_IPS; do
+  [[ "$v" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "erro: IP liberado inválido: $v" >&2; exit 1; }
+done
+for v in $LIB_PORTAS; do
+  [[ "$v" =~ ^[0-9]{1,5}$ ]] || { echo "erro: porta liberada inválida: $v" >&2; exit 1; }
+done
 
 parar() {
   nft delete table inet ci_vm 2>/dev/null || true
@@ -98,6 +111,17 @@ if [[ -z "$WAN_NET" ]]; then
   exit 1
 fi
 
+# Bloqueio da sub-rede pública: inteira, ou menos as exceções (só TCP e só nas portas liberadas).
+if [[ -n "$LIB_IPS" ]]; then
+  IPS_NFT="$(echo $LIB_IPS | sed 's/ /, /g')"
+  PORTAS_NFT="$(echo $LIB_PORTAS | sed 's/ /, /g')"
+  REGRAS_WAN="iifname \"$BR\" ip daddr $WAN_NET ip daddr != { $IPS_NFT } drop
+    iifname \"$BR\" ip daddr { $IPS_NFT } meta l4proto != tcp drop
+    iifname \"$BR\" ip daddr { $IPS_NFT } tcp dport != { $PORTAS_NFT } drop"
+else
+  REGRAS_WAN="iifname \"$BR\" ip daddr $WAN_NET drop"
+fi
+
 # A sub-rede pública do host pode ter máquinas vizinhas. O gateway segue funcionando: é o próximo salto, não o destino.
 # O teto de conexões por VM protege a tabela de conexões, que é a mesma do host: esgotada, cai até o SSH dele.
 # E-mail fica bloqueado: o job sai com o IP do servidor, e spam queimaria a reputação dele.
@@ -121,7 +145,8 @@ table inet ci_vm {
     iifname "$BR" oifname != "$WAN" drop
     oifname "$BR" iifname != "$WAN" drop
     oifname "$BR" ct state new drop
-    iifname "$BR" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 240.0.0.0/4, $WAN_NET } drop
+    iifname "$BR" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 240.0.0.0/4 } drop
+    $REGRAS_WAN
     iifname "$BR" tcp dport { 25, 465, 587 } drop
     iifname "$BR" ct state new add @conexoes { ip saddr ct count over 8192 } drop
   }

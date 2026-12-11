@@ -57,6 +57,49 @@ endereço interno, só passos de build.
 Os jobs podem rodar em máquinas nossas, em VMs descartáveis, sem consumir minutos do GitHub. Como usar, como funciona,
 devs externos e troca de servidor: **[docs/runners.md](docs/runners.md)**.
 
+## GitLab CI (componentes)
+
+Desde 09/12/2026 a fonte da verdade é o GitLab próprio (`gitlab.evocode.cloud`, projeto
+`evocode-ia/plataforma/ci-templates`), e o GitHub é espelho. Os mesmos dois fluxos existem como
+**componentes de CI/CD** do GitLab, em `templates/`, com as mesmas entradas e os mesmos gates:
+
+| Componente | Porte de | O que muda |
+|---|---|---|
+| [`laravel-ci`](templates/laravel-ci.yml) | `laravel-ci.yml` | Roda na imagem de CI `php:<php>-node<node>` deste projeto, sem `setup-php` por job; MySQL por `services` |
+| [`publish-image`](templates/publish-image.yml) | `publish-image.yml` | BuildKit rootless (o runner não tem privileged nem Docker); cache no registry do GitLab; `tags` aceita `$SHA7` e variáveis |
+| [`secret-scan`](templates/secret-scan.yml) | — (só GitLab, desde a 1.3.0) | Varredura de segredo (gitleaks fixado por SHA-256) para qualquer repositório, sozinho ou junto de outra CI; roda em todo pipeline que o inclui |
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/laravel-ci@1.0.0
+    inputs:
+      php-version: "8.5"
+      node-version: "26"
+```
+
+As imagens que os componentes usam são construídas pelo `.gitlab-ci.yml` deste projeto, a partir de
+`images/`: `php:{8.4,8.5}-node{22,24,26}` e `builder:latest`, no registry da instância. Rebuild no
+`main` e por agendamento semanal. O job token dos projetos do grupo `evocode-ia` tem acesso liberado
+a este projeto, o que permite baixar as imagens. Versões são tags SemVer sem `v` (`1.0.0`), as que o
+`include: component` aceita.
+
+Varredura de segredo (desde a 1.2.0): `secret-scan: true` liga o job `segredos` do `laravel-ci`.
+Projeto que roda os gates só na tag de versão passa `merge-request-gates: false` (desde a 1.4.0) e
+aceita `merge_request_event` no `workflow`: o merge request ganha um pipeline só com o `segredos`,
+o bastante para a trava "pipeline precisa passar", sem rodar a suíte.
+Ele roda o gitleaks, em versão fixada e conferido por SHA-256, sobre a árvore versionada e sobre os
+commits novos da mudança (MR contra a branch alvo; tag contra a tag anterior; push contra o commit
+anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto quando existem. Vem desligado:
+ligar acrescenta um gate que reprova a pipeline quando acha segredo.
+
+Para repositório sem CI, ou que não é Laravel, o componente `secret-scan` traz o mesmo job
+`segredos` (exemplo de uso no cabeçalho de [`templates/secret-scan.yml`](templates/secret-scan.yml)).
+Projeto cuja CI herdada ainda não pode rodar aqui pode apontar o "CI/CD configuration file" para
+`ci/secret-scan-only.yml@evocode-ia/plataforma/ci-templates`, que roda só a varredura. Os dois
+exigem que quem dispara o pipeline consiga ler este projeto.
+
+Os workflows do Actions continuam neste repositório para quem ainda chama `uses:` pelo GitHub.
+
 ## Destaques
 
 - **Uma pipeline, vários repositórios**: o projeto consumidor declara só a versão do PHP e o que
@@ -157,7 +200,7 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Camada | Tecnologia | Versão |
 |---|---|---|
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
-| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.5` por padrão (entrada `php-version`), já instalado no runner próprio |
+| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.5` por padrão (entrada `php-version`), sempre no último patch (`update: true`; no runner próprio, pelo PPA, com `runner: self-hosted`) |
 | Node.js | `actions/setup-node` | `@v7`; Node `26` (LTS mais recente) por padrão |
 | Banco de testes | sqlite ou serviço `mysql` | MySQL `26.10` (innovation mais recente) por padrão |
 | Checkout | `actions/checkout` | `@v7` (laravel-ci) · `v7.0.1` por SHA (publish-image) |

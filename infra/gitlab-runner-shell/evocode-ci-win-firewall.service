@@ -1,0 +1,14 @@
+[Unit]
+Description=Isolamento de rede da VM Windows de CI (evocode)
+After=network-pre.target
+Wants=network-pre.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/evocode-ci/win-firewall.nft
+ExecStop=/usr/sbin/nft delete table inet evocode_win_ci
+
+[Install]
+WantedBy=multi-user.target

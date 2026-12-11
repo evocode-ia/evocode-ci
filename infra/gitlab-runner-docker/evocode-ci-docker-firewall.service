@@ -1,0 +1,14 @@
+[Unit]
+Description=Isolamento de rede dos jobs docker do GitLab Runner (evocode)
+Before=gitlab-runner.service
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/evocode-ci/docker-firewall.nft
+ExecStop=/usr/sbin/nft delete table inet evocode_ci
+
+[Install]
+WantedBy=multi-user.target

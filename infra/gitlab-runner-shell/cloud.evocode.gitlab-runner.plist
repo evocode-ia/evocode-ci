@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  GitLab Runner do macOS como LaunchDaemon (em /Library/LaunchDaemons). O processo do runner roda como root e os
+  jobs como o usuário de build (opção user do run). Motivo: o GitLab está na mesma sub-rede do Mac, e a privacidade de Rede
+  Local bloqueia LaunchAgent e, no macOS 27, também daemon com UserName de usuário comum; programa rodando como
+  root fica fora dela (Apple TN3179). Troque USUARIO e HOME_DO_USUARIO antes de instalar.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>cloud.evocode.gitlab-runner</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>HOME_DO_USUARIO/gitlab-runner/gitlab-runner</string>
+    <string>run</string>
+    <string>--config</string><string>HOME_DO_USUARIO/.gitlab-runner/config.toml</string>
+    <string>--working-directory</string><string>HOME_DO_USUARIO/gitlab-runner</string>
+    <string>--user</string><string>USUARIO</string>
+    <string>--service</string><string>gitlab-runner</string>
+    <string>--syslog</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key><string>en_US.UTF-8</string>
+  </dict>
+  <key>WorkingDirectory</key><string>HOME_DO_USUARIO/gitlab-runner</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>HOME_DO_USUARIO/gitlab-runner.out.log</string>
+  <key>StandardErrorPath</key><string>HOME_DO_USUARIO/gitlab-runner.err.log</string>
+</dict>
+</plist>
