@@ -311,6 +311,42 @@ segredos:
       echo "${GITLEAKS_SHA256}  $dir/gitleaks.tar.gz" | sha256sum -c -
       tar -xzf "$dir/gitleaks.tar.gz" -C /usr/local/bin gitleaks
       gitleaks version
+    # Regra da casa: senha dentro de URL de conexão, que as regras padrão do
+    # gitleaks não cobrem. É anexada a uma cópia do `.gitleaks.toml` do projeto
+    # (ou do padrão, se ele não tem um), e não ligada por `[extend] path`: o
+    # gitleaks limita os níveis de extensão e descartaria em silêncio as regras
+    # padrão de quem já estende por `path`. Exceção a esta regra vai no
+    # `.gitleaksignore`: citá-la em `targetRules` no `.gitleaks.toml` quebra o
+    # gitleaks rodado fora da CI, onde ela não existe.
+    # Bloco igual no secret-scan.yml e no laravel-ci.yml; o
+    # scripts/test-secret-scan.py confere.
+    - |
+      config=$(mktemp)
+      if [ -f "$CI_PROJECT_DIR/.gitleaks.toml" ]; then
+        cat "$CI_PROJECT_DIR/.gitleaks.toml" > "$config"
+      else
+        printf '[extend]\nuseDefault = true\n' > "$config"
+      fi
+      cat >> "$config" <<'REGRA_DA_CASA'
+
+      [[rules]]
+      id = "database-url-password"
+      description = "Senha dentro de URL de conexão (postgres, mysql, mongodb, redis, amqp)"
+      regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+[a-z0-9_]+)?://[^\s:/@'"`<>]*:(?:\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^\s{}@'"`<>]+)\}|([^\s@'"`<>]+))@'''
+      entropy = 3
+      keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis", "amqp"]
+
+      [[rules.allowlists]]
+      description = "Referência a variável, não valor"
+      regexTarget = "secret"
+      regexes = [
+        '''^\$\{?[A-Za-z_][A-Za-z0-9_.]*\}?$''',
+        '''^\$?\{\{.*\}\}$''',
+        '''^\$?\{[A-Za-z_][^{}]*\}$''',
+        '''^%\([A-Za-z0-9_]+\)s$''',
+        '''^\$\([^()]*\)$''',
+      ]
+      REGRA_DA_CASA
     # Árvore: só o que está versionado (git archive), sem .git, vendor nem
     # node_modules. O .gitleaks.toml do projeto vai junto e é achado ali; o
     # .gitleaksignore é lido da raiz do checkout.
@@ -320,7 +356,7 @@ segredos:
       echo "==> gitleaks: árvore versionada"
       # Caminho relativo ("."): as impressões digitais do .gitleaksignore
       # ficam iguais às de quem roda `gitleaks dir .` na raiz do projeto.
-      (cd "$arvore" && gitleaks dir . --gitleaks-ignore-path "$CI_PROJECT_DIR" --redact --no-banner --exit-code 1)
+      (cd "$arvore" && gitleaks dir . --config "$config" --gitleaks-ignore-path "$CI_PROJECT_DIR" --redact --no-banner --exit-code 1)
     # Commits novos: um segredo apagado no commit seguinte continua no
     # histórico, e a árvore sozinha não vê.
     - |
@@ -339,5 +375,5 @@ segredos:
         echo "Sem base para comparar (primeira tag, pipeline manual ou push sem commit anterior): só a árvore foi varrida."
       else
         echo "==> gitleaks: commits ${base}..HEAD"
-        gitleaks git "$CI_PROJECT_DIR" --log-opts="${base}..HEAD" --redact --no-banner --exit-code 1
+        gitleaks git "$CI_PROJECT_DIR" --config "$config" --log-opts="${base}..HEAD" --redact --no-banner --exit-code 1
       fi

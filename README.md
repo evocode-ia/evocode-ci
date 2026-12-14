@@ -92,6 +92,13 @@ commits novos da mudança (MR contra a branch alvo; tag contra a tag anterior; p
 anterior). Usa o `.gitleaks.toml` e o `.gitleaksignore` do projeto quando existem. Vem desligado:
 ligar acrescenta um gate que reprova a pipeline quando acha segredo.
 
+Desde a 1.5.0, os dois componentes somam às regras padrão a `database-url-password`: senha dentro de
+URL de conexão (postgres, mysql, mariadb, mongodb, redis e amqp), que o gitleaks não acusa sozinho.
+Referência a variável, como `${DB_PASSWORD}`, passa; senha com entropia até 3, como `postgres`,
+também passa. Antes de subir a versão, o projeto com achado registra a linha de base no
+`.gitleaksignore` (`arquivo:database-url-password:linha`). Não cite a regra em `targetRules` no
+`.gitleaks.toml`: fora da CI ela não existe, e o gitleaks local para com erro de configuração.
+
 Para repositório sem CI, ou que não é Laravel, o componente `secret-scan` traz o mesmo job
 `segredos` (exemplo de uso no cabeçalho de [`templates/secret-scan.yml`](templates/secret-scan.yml)).
 Projeto cuja CI herdada ainda não pode rodar aqui pode apontar o "CI/CD configuration file" para
