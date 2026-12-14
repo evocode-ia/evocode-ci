@@ -104,7 +104,9 @@ Runners próprios: scripts em `infra/runner-vm/`, documentação em `docs/runner
 
 ## Comandos
 
-Não há suíte própria: o `.yml` é o artefato. Valide pelo consumo real, com um PR num projeto
+O job `segredos` tem teste próprio: `python3 scripts/test-secret-scan.py`, num contêiner
+`alpine` como o do job `componentes:segredos` (instala o gitleaks em `/usr/local/bin`). O resto não
+tem suíte: o `.yml` é o artefato. Valide pelo consumo real, com um PR num projeto
 consumidor apontando para a branch (`uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@<branch>`)
 antes de mover a tag `v1` (`README.md`, *Qualidade*). Para `infra/runner-vm/`, depois de mudar o firewall, repita
 o teste de isolamento de `docs/runners.md`.
