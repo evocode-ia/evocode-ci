@@ -32,7 +32,7 @@ jobs:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
       runs-on: '["self-hosted","evocode-linux"]'
-      php-version: "8.4"
+      php-version: "8.5"
 ```
 
 Sem essa entrada, o job pede `ubuntu-latest`. Se os runners hospedados estiverem desligados na organização, ele fica
@@ -40,11 +40,15 @@ em `queued`, sem falhar.
 
 ### O que muda em relação ao `ubuntu-latest`
 
-- **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.3, 8.4 e 8.5 já
-  instalados. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
-- **Imagens de serviço:** `mysql:8.4`, `percona/percona-server:8.4` e `pgvector/pgvector:pg16` já estão na VM. Outras são
-  baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a imagem em
-  `infra/runner-vm/user-data.yaml` e refaça a imagem-base.
+- **Sistema:** Ubuntu 24.04 com Docker, buildx, Compose, `git`, `jq`, `build-essential` e PHP 8.5 já instalado, com
+  `redis` e `pcov`. Outra versão do PHP o `setup-php` instala no job; o 8.6 ainda não serve, porque o phpredis e o pcov
+  não compilam nele. O resto vem pelas actions de sempre (`setup-node`, `setup-python`), que funcionam igual.
+- **Ubuntu 24.04, não 26.04.** O `ubuntu-latest` do GitHub já é 26.04, mas o PPA `ondrej/php`, de onde vem o PHP
+  pré-instalado, ainda não publica para o 26.04 (conferido em 07/12/2026). Sobe quando ele publicar.
+- **Imagens de serviço:** `mysql:26.10`, `pgvector/pgvector:1.0.0-pg19-trixie` (fixada por digest) e `alpine:3.25` já
+  estão na VM. O job só aproveita a imagem se pedir exatamente essa tag; `pgvector/pgvector:pg19` baixa de novo. Outras
+  são baixadas a cada job, porque nada persiste. Se aparecer limite de downloads do Docker Hub, adicione a imagem em
+  `infra/runner-vm/user-data.yaml` e refaça a imagem-base. Percona saiu da casa: o banco MySQL é o `mysql` oficial.
 - **O cache do GitHub é lento aqui.** O download medido foi de 0,8 MB/s, e às vezes trava; a espera tem limite de 3
   minutos, e depois o job segue sem cache.
 - **Falta algo?** Instale no próprio job ou peça para adicionar à imagem-base.

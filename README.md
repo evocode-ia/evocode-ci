@@ -13,8 +13,8 @@
 
 ![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-workflow__call-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 ![Laravel](https://img.shields.io/badge/Laravel-Pint_%C2%B7_PHPStan_%C2%B7_Pest-FF2D20?style=flat-square&logo=laravel&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-24_%28padr%C3%A3o%29-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-8.4_%28padr%C3%A3o%29-4479A1?style=flat-square&logo=mysql&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-26_%28padr%C3%A3o%29-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-26.10_%28padr%C3%A3o%29-4479A1?style=flat-square&logo=mysql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker_Hub-publish-2496ED?style=flat-square&logo=docker&logoColor=white)
 
 [Runners próprios](docs/runners.md) · [Arquitetura](#arquitetura) · [Começando](#começando) · [Uso](#uso) · [Workflows](.github/workflows)
@@ -200,11 +200,11 @@ preferência. Os comentários nos próprios arquivos `.yml` documentam o porquê
 | Camada | Tecnologia | Versão |
 |---|---|---|
 | Orquestração | GitHub Actions, workflows reutilizáveis (`workflow_call`) | — |
-| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; versão do PHP vem da entrada `php-version`, sempre no último patch (`update: true`; no runner próprio, pelo PPA, com `runner: self-hosted`) |
-| Node.js | `actions/setup-node` | `@v4`; Node `24` por padrão |
-| Banco de testes | sqlite ou serviço `mysql` | MySQL `8.4` por padrão |
-| Checkout | `actions/checkout` | `@v5` (laravel-ci) · `v4.4.0` por SHA (publish-image) |
-| Build de imagem | `docker/setup-buildx-action` · `docker/login-action` · `docker/build-push-action` | `v4.3.0` · `v4.6.0` · `v7.3.0` (por SHA) |
+| PHP | `shivammathur/setup-php` com Composer v2 | `@v2`; PHP `8.5` por padrão (entrada `php-version`), sempre no último patch (`update: true`; no runner próprio, pelo PPA, com `runner: self-hosted`) |
+| Node.js | `actions/setup-node` | `@v7`; Node `26` (LTS mais recente) por padrão |
+| Banco de testes | sqlite ou serviço `mysql` | MySQL `26.10` (innovation mais recente) por padrão |
+| Checkout | `actions/checkout` | `@v7` (laravel-ci) · `v7.0.1` por SHA (publish-image) |
+| Build de imagem | `docker/setup-buildx-action` · `docker/login-action` · `docker/build-push-action` | `v4.4.1` · `v4.8.0` · `v7.4.0` (por SHA) |
 | Descrição no Docker Hub | `peter-evans/dockerhub-description` | `v5.0.0` (por SHA) |
 | Ferramentas do projeto consumidor | Pint, PHPStan, Pest (`php artisan test`), Ziggy, Vite | as do próprio projeto |
 
@@ -261,18 +261,18 @@ jobs:
   ci:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
-      php-version: "8.4"
+      php-version: "8.5"
 ```
 
-Com todas as entradas declaradas, nos valores padrão (só `php-version` é obrigatória):
+Com todas as entradas declaradas, nos valores padrão (nenhuma é obrigatória):
 
 ```yaml
 jobs:
   ci:
     uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
     with:
-      php-version: "8.4"        # obrigatória
-      node-version: "24"
+      php-version: "8.5"
+      node-version: "26"
       working-directory: "."
       php-extensions: ""
       phpstan: true
@@ -284,15 +284,15 @@ jobs:
       coverage-min: 0
       sqlite-file: true
       mysql: false
-      mysql-version: "8.4"
+      mysql-version: "26.10"
       mysql-database: "testing"
 ```
 
 | Entrada | Tipo | Padrão | O que faz |
 |---|---|---|---|
 | `runs-on` | string | `"ubuntu-latest"` | Onde rodar, em JSON. Runner próprio: `'["self-hosted","evocode-linux"]'`. O padrão usa minutos pagos do GitHub. |
-| `php-version` | string | — (obrigatória) | Versão do PHP. Use a que o `composer.lock` exige, não a declarada no `composer.json`. |
-| `node-version` | string | `24` | Versão do Node. |
+| `php-version` | string | `8.5` | Versão do PHP. O padrão é a última 8.5 (o 8.6 ainda não tem phpredis nem pcov); tem que ser a que o `composer.lock` exige, não a declarada no `composer.json`. |
+| `node-version` | string | `26` | Versão do Node. O padrão é a LTS mais recente. |
 | `working-directory` | string | `.` | Diretório do Laravel, quando ele não fica na raiz do repositório. |
 | `php-extensions` | string | vazio | Extensões extras do PHP, separadas por vírgula. |
 | `phpstan` | boolean | `true` | Roda o PHPStan no job de qualidade. |
@@ -304,7 +304,7 @@ jobs:
 | `coverage-min` | number | `0` | Piso de cobertura. O PR falha se cair abaixo dele. Sobe por catraca: nunca desce. |
 | `sqlite-file` | boolean | `true` | Cria `database/database.sqlite` antes dos testes. |
 | `mysql` | boolean | `false` | Sobe um MySQL de serviço para a suíte, em vez de sqlite. |
-| `mysql-version` | string | `8.4` | Tag da imagem do MySQL de serviço. |
+| `mysql-version` | string | `26.10` | Tag da imagem do MySQL de serviço. O padrão é a innovation release mais recente, que troca a cada trimestre. |
 | `mysql-database` | string | `testing` | Nome do banco criado no serviço. Tem que bater com o `DB_DATABASE` do `phpunit.xml`. |
 
 ### `publish-image.yml`

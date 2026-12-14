@@ -6,7 +6,7 @@
 #     ci:
 #       uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@v1
 #       with:
-#         php-version: "8.4"
+#         php-version: "8.5"
 #
 # As decisões embutidas aqui saíram de bugs reais, não de preferência — os
 # porquês estão comentados passo a passo. Leia antes de mudar qualquer um.
@@ -21,14 +21,15 @@ on:
         type: string
         default: '"ubuntu-latest"'
       php-version:
-        description: 'Versão do PHP. Tem que ser a que o composer.lock exige, não a declarada no composer.json.'
-        required: true
-        type: string
-      node-version:
-        description: 'Versão do Node.'
+        description: 'Versão do PHP. O padrão é a última 8.5 (o 8.6 ainda não tem phpredis nem pcov); tem que ser a que o composer.lock exige, não a declarada no composer.json.'
         required: false
         type: string
-        default: '24'
+        default: '8.5'
+      node-version:
+        description: 'Versão do Node. O padrão é a LTS mais recente.'
+        required: false
+        type: string
+        default: '26'
       working-directory:
         description: 'Diretório do Laravel, quando ele não fica na raiz do repositório.'
         required: false
@@ -90,10 +91,10 @@ on:
         type: boolean
         default: false
       mysql-version:
-        description: 'Tag da imagem do MySQL de serviço.'
+        description: 'Tag da imagem do MySQL de serviço. O padrão é a innovation release mais recente, que troca a cada trimestre.'
         required: false
         type: string
-        default: '8.4'
+        default: '26.10'
       mysql-database:
         description: 'Nome do banco criado no serviço. Tem que bater com o DB_DATABASE do phpunit.xml.'
         required: false
@@ -117,7 +118,7 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # O gate de baseline compara com o alvo do PR ou com a tag anterior;
           # precisa do histórico e das tags.
@@ -197,7 +198,7 @@ jobs:
           if [ "$atual" -lt "$base" ]; then
             echo "::notice::Baseline encolheu $((base - atual)) erros. 👏"
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ inputs.frontend-lint || inputs.frontend-types }}
         with:
           node-version: ${{ inputs.node-version }}
@@ -229,7 +230,7 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         env:
           runner: ${{ contains(inputs.runs-on, 'self-hosted') && 'self-hosted' || 'github' }}
@@ -242,7 +243,7 @@ jobs:
           # que o xdebug, que fica proibido justamente por ser caro e por
           # mascarar recursão real.
           coverage: ${{ inputs.coverage && 'pcov' || 'none' }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ inputs.frontend }}
         with:
           node-version: ${{ inputs.node-version }}
@@ -304,7 +305,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         env:
           runner: ${{ contains(inputs.runs-on, 'self-hosted') && 'self-hosted' || 'github' }}
@@ -317,7 +318,7 @@ jobs:
           # que o xdebug, que fica proibido justamente por ser caro e por
           # mascarar recursão real.
           coverage: ${{ inputs.coverage && 'pcov' || 'none' }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ inputs.frontend }}
         with:
           node-version: ${{ inputs.node-version }}

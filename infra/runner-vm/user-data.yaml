@@ -48,18 +48,25 @@ write_files:
     content: |
       #!/bin/bash
       set -euo pipefail
-      # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job.
+      # PHP já instalado: como a VM é nova a cada job, sem isto o setup-php gastaria minutos em todo job. Só a versão
+      # padrão do laravel-ci; outra, quem pedir, o setup-php instala no job. É o 8.5, não o 8.6: em 07/12/2026 o
+      # phpredis e o pcov não compilavam no 8.6, e o PPA não tinha php8.6-redis nem php8.6-pcov.
       add-apt-repository -y ppa:ondrej/php
       apt-get update -qq
-      for v in 8.3 8.4 8.5; do
-        apt-get install -y -qq --no-install-recommends \
-          php$v-cli php$v-common php$v-curl php$v-mbstring php$v-xml php$v-zip php$v-mysql php$v-pgsql \
-          php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd php$v-redis
-      done
+      v=8.5
+      apt-get install -y -qq --no-install-recommends \
+        php$v-cli php$v-common php$v-curl php$v-mbstring php$v-xml php$v-zip php$v-mysql php$v-pgsql \
+        php$v-sqlite3 php$v-intl php$v-bcmath php$v-gd php$v-redis php$v-pcov
       systemctl enable --now docker
       # Imagens de serviço comuns: sem isto, cada job baixa de novo e bate no limite de downloads do Docker Hub.
-      for img in mysql:8.4 percona/percona-server:8.4 pgvector/pgvector:pg16 alpine:3.24; do
-        docker pull -q "$img" || echo "aviso: não baixei $img"
+      # Com digest, o pull é por ele e a tag volta depois: pull por digest não grava tag, e o job pede pela tag.
+      for img in mysql:26.10 alpine:3.25 \
+        pgvector/pgvector:1.0.0-pg19-trixie@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837; do
+        if docker pull -q "$img"; then
+          case $img in *@*) docker tag "${img%%:*}@${img#*@}" "${img%@*}" || echo "aviso: não marquei $img" ;; esac
+        else
+          echo "aviso: não baixei $img"
+        fi
       done
       install -d -o runner -g runner /opt/actions-runner/r1 /opt/hostedtoolcache
       curl -fsSL -o /tmp/r.tgz "https://github.com/actions/runner/releases/download/v@RUNNER_VERSAO@/actions-runner-linux-x64-@RUNNER_VERSAO@.tar.gz"
