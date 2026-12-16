@@ -1,0 +1,10 @@
+[Unit]
+Description=Alarme de disco (75%/85%) como issue no engineering
+[Service]
+Type=oneshot
+Environment=MAQUINA=srv-evo-build-01
+Environment=MONTAGEM=/
+Environment=TOKEN_ARQ=%h/.config/alarme-disco/token
+Environment=ESTADO=%h/.local/state/alarme-disco/estado
+Environment="LIMPEZA=Limpeza: timer de usuário limpeza-docker-dev.timer (04:30); log e pendências em ~/.local/state/limpeza-docker-dev/. Imagens com tag e volumes sem container esperam decisão humana."
+ExecStart=%h/.local/bin/alarme-disco

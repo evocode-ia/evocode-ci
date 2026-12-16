@@ -1,0 +1,10 @@
+[Unit]
+Description=Alarme de disco (75%/85%) como issue no engineering
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+Environment=MAQUINA=srv-evo-gitlab-runner-01
+Environment=MONTAGEM=/
+Environment="LIMPEZA=Limpeza: limpeza-runner-docker.timer (04:30) e limpeza-runner-pressao.timer (de hora em hora); log em /var/log/limpeza-runner-docker.log."
+ExecStart=/usr/local/sbin/alarme-disco

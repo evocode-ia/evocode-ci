@@ -362,7 +362,7 @@ O que sobra entre projetos sai pela limpeza diária às 04:30, em `infra/gitlab-
 | Windows | `C:\GitLab-Runner\limpeza.ps1` | tarefa agendada `GitLab Runner - limpeza`, como SYSTEM | `C:\GitLab-Runner\limpeza.log` |
 | macOS | `~/gitlab-runner/limpeza.sh` | LaunchAgent `cloud.evocode.gitlab-runner-limpeza` | `~/gitlab-runner/limpeza.log` |
 
-A limpeza apaga o checkout sem job há 7 dias e, no cache (`C:\gl\c`, `~/gl/c`), cada pasta de topo inteira quando nem ela nem nada dentro dela mudou em 14 dias: target do cargo e ferramenta baixada saem juntos, nunca pela metade. Job que reusa uma pasta de cache sem escrever nela (ferramenta extraída) dá `touch` nela para marcar o uso. Se o disco continuar abaixo
+A limpeza apaga o checkout sem job há 7 dias e, no cache (`C:\gl\c`, `~/gl/c`), cada pasta de topo inteira quando nem ela nem nada dentro dela mudou em 7 dias (eram 14 até 16/12/2026): target do cargo e ferramenta baixada saem juntos, nunca pela metade. Job que reusa uma pasta de cache sem escrever nela (ferramenta extraída) dá `touch` nela para marcar o uso. Se o disco continuar abaixo
 do mínimo (20 GB no Windows, 15 GB no Mac), apaga os checkouts mais antigos, poupando o que teve job nas últimas 3
 horas. Não toca em nada fora das pastas do runner. O relógio da VM Windows precisa estar no fuso de Brasília, ou as
 04:30 caem no horário de trabalho.
@@ -396,6 +396,176 @@ sudo install -m 644 infra/gitlab-runner-docker/firewall.nft /etc/evocode-ci/dock
 sudo install -m 644 infra/gitlab-runner-docker/evocode-ci-docker-firewall.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now evocode-ci-docker-firewall
 ```
+
+## Disco: limpeza e alarme
+
+Em 16/12/2026 o `srv-evo-gitlab-runner-01` encheu 100% do disco com volumes de cache do executor docker. Desde então
+as quatro máquinas de dev e CI têm uma limpeza automática e um alarme de disco. Só elas: outra máquina entra por
+decisão do dono. A retenção foi decidida no mesmo dia e está na skill `higiene-e-retencao` da camada
+`nexthop-dev-standards` (`references/retencao-e-limpeza.md`).
+
+| Máquina | Limpeza | Alarme |
+|---|---|---|
+| `srv-evo-gitlab-runner-01` (runner docker) | `infra/gitlab-runner-docker/limpeza-runner-docker.sh`, timers de sistema | `infra/alarme-disco/alarme-disco.sh`, timer de sistema |
+| `srv-evo-build-01` (dev, `linux-vm`, VM Windows) | `infra/maquina-dev/limpeza-docker-dev.sh`, timer de usuário | `infra/alarme-disco/alarme-disco.sh`, timer de usuário |
+| `mac-evo-build-01` (runner shell) | `infra/gitlab-runner-shell/limpeza.sh` (seção acima) | `infra/alarme-disco/alarme-disco.sh`, LaunchAgent |
+| `win-evo-build-01` (runner shell) | `infra/gitlab-runner-shell/limpeza.ps1` (seção acima) | `infra/alarme-disco/alarme-disco.ps1`, tarefa agendada |
+
+### Limpeza do runner docker
+
+`limpeza-runner-docker.sh`, instalado como `/usr/local/sbin/limpeza-runner-docker`, roda como root em dois modos. O log
+dos dois é `/var/log/limpeza-runner-docker.log` (fica nas 5000 linhas mais novas), com `docker system df` no início e
+no fim do modo diário.
+
+| Modo | Quando | O que apaga |
+|---|---|---|
+| `diario` | `limpeza-runner-docker.timer`, 04:30 | Containers parados do runner há 24 h; imagens criadas há mais de 72 h e sem container; build cache de 72 h; volumes de cache do runner sem uso há 7 dias. Depois roda a pressão |
+| `pressao` | `limpeza-runner-pressao.timer`, de hora em hora (minuto 15) | Acima de 70% de uso, volumes de cache do runner, o parado há mais tempo primeiro, até voltar a 60%. Poupa os usados nas últimas 3 h |
+
+Volume de cache do runner é o que tem nome `runner-*-cache-*` **e** o rótulo `com.gitlab.gitlab-runner.managed=true`.
+Volume montado por qualquer container, rodando ou parado, nunca sai. O último uso é o mais novo entre a criação do
+volume, o mtime de qualquer entrada e o atime dos arquivos: o cache que o job só restaurou também conta, e um volume
+que um job acabou de criar não entra como candidato. Volume fora do padrão não sai: vai para o log como "decisão
+humana". Os limites são variáveis de ambiente do script (`DIAS_VOLUME`, `PRESSAO_LIMITE`, `PRESSAO_ALVO`,
+`POUPA_HORAS` e outros, no topo do arquivo).
+
+### Limpeza da máquina de dev
+
+`limpeza-docker-dev.sh`, instalado como `~/.local/bin/limpeza-docker-dev`, roda às 04:30 pelo timer de usuário
+`limpeza-docker-dev.timer` e só apaga o que é seguro numa máquina com projetos parados:
+
+- imagem sem tag (dangling);
+- build cache sem uso há 30 dias e o que passar de 20 GB (o compartilhado com imagem só sai com a imagem);
+- container parado há 30 dias sem nada na camada gravável (`docker rm` sem `-v`: o volume fica).
+
+Imagem com tag sem container, volume sem container e container parado que ficou vão para
+`~/.local/state/limpeza-docker-dev/pendentes.txt`, reescrito a cada rodada, para decisão humana: podem ser banco ou
+stack de um projeto parado. O log é `~/.local/state/limpeza-docker-dev/limpeza.log`.
+
+### Alarme de disco
+
+O alarme roda a cada 15 minutos e mede uma montagem: `/` no Linux, `/System/Volumes/Data` no macOS, `C:` no Windows.
+Ele vira issue **confidencial** no `evocode-ia/plataforma/engineering` (projeto 107), atribuída ao dono, uma por
+máquina, com o título `Alarme de disco: <máquina>`:
+
+| Uso do disco | O que acontece |
+|---|---|
+| 75% | **Aviso**: abre a issue (`tipo::relato`, `produto::plataforma`), ou comenta na que estiver aberta |
+| 85% | **Acionável**: comenta e põe `prioridade::P2`; enquanto ficar acima, comenta de novo uma vez por dia |
+| Desceu de 85% | Comenta e tira `prioridade::P2` |
+| Abaixo de 70% | Comenta "Normalizado" e fecha a issue, tirando as etiquetas de etapa (`Em andamento`, `Em validação`, `Bloqueado`) |
+
+Entre 70% e 75% o nível anterior se mantém (histerese), para a issue não abrir e fechar a cada rodada. O texto da
+issue traz o `df` da montagem e onde ficam a limpeza e o log da máquina (variável `LIMPEZA` ou parâmetro `-Limpeza`).
+Se a API do GitLab falha, o estado não avança e a próxima rodada tenta de novo; a falha fica no journal, no
+`alarme-disco.log` do Mac ou no resultado da tarefa agendada.
+
+O token é um token de **projeto** do engineering, um por máquina, com nome `alarme-disco <máquina>`, papel Reporter,
+escopo `api` e validade de um ano. Ele fica só na máquina, num arquivo legível apenas pelo dono do processo, e é
+lido para um arquivo temporário de cabeçalho: nunca aparece na linha de comando nem no `ps`. O estado
+(`<nível> <iid> <último aviso>`) fica ao lado:
+
+| Máquina | Token | Estado | Roda como |
+|---|---|---|---|
+| Linux, sistema | `/etc/alarme-disco/token` (root, 600) | `/var/lib/alarme-disco/estado` | root, `alarme-disco.timer` de sistema |
+| Linux, usuário | `~/.config/alarme-disco/token` (600) | `~/.local/state/alarme-disco/estado` | timer de usuário, com linger |
+| macOS | `~/.config/alarme-disco/token` (600) | `~/.local/state/alarme-disco/estado` | LaunchAgent `cloud.evocode.alarme-disco` |
+| Windows | `C:\ProgramData\alarme-disco\token` (só SYSTEM e Administrators) | `C:\ProgramData\alarme-disco\estado` | tarefa agendada `Alarme de disco`, como SYSTEM |
+
+Os tokens vencem em um ano; o lembrete de renovação é uma issue do engineering. Para renovar sem trocar a
+configuração: `POST /projects/107/access_tokens/<id>/rotate` com `expires_at`, gravar o token novo como abaixo e rodar
+o alarme uma vez na máquina.
+
+### Instalar numa máquina nova
+
+**1. Token.** Crie no engineering (**Settings → Access tokens**, ou `POST /projects/107/access_tokens`) com nome
+`alarme-disco <máquina>`, papel Reporter, escopo `api` e validade de um ano, e grave na máquina sem passar pela tela
+nem pelo histórico do shell: o `read -s` não ecoa e o `printf` é embutido do bash, fora do `ps`.
+
+Linux, alarme de sistema:
+
+```bash
+sudo install -d -m 700 /etc/alarme-disco && sudo install -m 600 /dev/null /etc/alarme-disco/token
+read -rsp 'Token: ' T && echo && printf '%s' "$T" | sudo tee /etc/alarme-disco/token >/dev/null; unset T
+```
+
+Linux de usuário e macOS:
+
+```bash
+mkdir -p ~/.config/alarme-disco && chmod 700 ~/.config/alarme-disco
+read -rsp 'Token: ' T && echo && (umask 077 && printf '%s' "$T" >~/.config/alarme-disco/token); unset T
+```
+
+Windows, em PowerShell como administrador:
+
+```powershell
+$d = 'C:\ProgramData\alarme-disco'
+New-Item -ItemType Directory -Force -Path $d | Out-Null
+icacls $d /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
+$s = Read-Host 'Token' -AsSecureString
+[IO.File]::WriteAllText("$d\token", [Net.NetworkCredential]::new('', $s).Password); Remove-Variable s
+```
+
+**2. Scripts e agendamento.** As unidades e o plist trazem o nome da máquina (`MAQUINA`) e o texto `LIMPEZA` das
+máquinas atuais: numa máquina nova, ajuste os dois antes de instalar. Sem `MAQUINA`, o script usa `hostname -s`.
+
+Runner docker (como `srv-evo-gitlab-runner-01`), limpeza e alarme de sistema:
+
+```bash
+sudo install -m 755 infra/gitlab-runner-docker/limpeza-runner-docker.sh /usr/local/sbin/limpeza-runner-docker
+sudo install -m 755 infra/alarme-disco/alarme-disco.sh /usr/local/sbin/alarme-disco
+sudo install -m 644 infra/gitlab-runner-docker/limpeza-runner-{docker,pressao}.{service,timer} \
+  infra/alarme-disco/sistema/alarme-disco.service infra/alarme-disco/alarme-disco.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now limpeza-runner-docker.timer limpeza-runner-pressao.timer alarme-disco.timer
+sudo systemctl start alarme-disco.service && journalctl -u alarme-disco.service -n 5
+```
+
+Máquina de dev (como `srv-evo-build-01`), tudo como o usuário, com linger para os timers rodarem sem sessão aberta:
+
+```bash
+install -D -m 755 infra/maquina-dev/limpeza-docker-dev.sh ~/.local/bin/limpeza-docker-dev
+install -D -m 755 infra/alarme-disco/alarme-disco.sh ~/.local/bin/alarme-disco
+mkdir -p ~/.config/systemd/user
+install -m 644 infra/maquina-dev/limpeza-docker-dev.{service,timer} infra/alarme-disco/usuario/alarme-disco.service \
+  infra/alarme-disco/alarme-disco.timer ~/.config/systemd/user/
+sudo loginctl enable-linger "$(id -un)"
+systemctl --user daemon-reload && systemctl --user enable --now limpeza-docker-dev.timer alarme-disco.timer
+systemctl --user start alarme-disco.service && journalctl --user -u alarme-disco.service -n 5
+```
+
+macOS (como `mac-evo-build-01`), no usuário do runner:
+
+```bash
+install -m 755 infra/alarme-disco/alarme-disco.sh ~/gitlab-runner/alarme-disco.sh
+sed "s#HOME_DO_USUARIO#$HOME#g" infra/alarme-disco/cloud.evocode.alarme-disco.plist \
+  >~/Library/LaunchAgents/cloud.evocode.alarme-disco.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/cloud.evocode.alarme-disco.plist
+tail -n 5 ~/gitlab-runner/alarme-disco.log
+```
+
+Windows (como `win-evo-build-01`), em PowerShell como administrador, com o repositório copiado para a máquina. O
+`alarme-disco.ps1` é para o PowerShell 5.1 e **precisa do BOM UTF-8** que o arquivo do repositório já tem: sem ele, o
+5.1 lê o script como ANSI e os acentos quebram o texto da issue. Copie o arquivo como está, sem abrir e salvar de
+novo num editor.
+
+```powershell
+Copy-Item infra\alarme-disco\alarme-disco.ps1 C:\GitLab-Runner\alarme-disco.ps1 -Force
+$acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\GitLab-Runner\alarme-disco.ps1'
+$gat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
+$cfg = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'Alarme de disco' -Action $acao -Trigger $gat -Settings $cfg -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+Start-ScheduledTask -TaskName 'Alarme de disco'; Start-Sleep 15
+(Get-ScheduledTaskInfo -TaskName 'Alarme de disco').LastTaskResult   # 0 = ok
+```
+
+O nome da máquina e o texto da limpeza no Windows são os padrões dos parâmetros (`-Maquina`, `-Limpeza`): numa
+máquina nova, passe os dois no `-Argument` da tarefa.
+
+**3. Conferir.** Com o disco abaixo de 75%, a primeira rodada não abre issue: sai com 0 e grava `0 - 0` no arquivo
+de estado. Token errado ou sem acesso aparece só quando o disco passa de 75%, então confira o token antes, com
+`curl -sS -o /dev/null -w '%{http_code}\n' -H @<(printf 'PRIVATE-TOKEN: %s' "$(cat ARQUIVO_DO_TOKEN)") https://gitlab.evocode.cloud/api/v4/projects/107`
+(200 = ok).
 
 ## Custo
 
