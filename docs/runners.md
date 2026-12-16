@@ -420,14 +420,24 @@ no fim do modo diário.
 | Modo | Quando | O que apaga |
 |---|---|---|
 | `diario` | `limpeza-runner-docker.timer`, 04:30 | Containers parados do runner há 24 h; imagens criadas há mais de 72 h e sem container; build cache de 72 h; volumes de cache do runner sem uso há 7 dias. Depois roda a pressão |
-| `pressao` | `limpeza-runner-pressao.timer`, de hora em hora (minuto 15) | Acima de 70% de uso, volumes de cache do runner, o parado há mais tempo primeiro, até voltar a 60%. Poupa os usados nas últimas 3 h |
+| `pressao` | `limpeza-runner-pressao.timer`, de hora em hora (minuto 15) | Acima de 70% de uso da partição do data-root do Docker, volumes de cache do runner, o parado há mais tempo primeiro, até voltar a 60%. Poupa os usados nas últimas 3 h |
 
 Volume de cache do runner é o que tem nome `runner-*-cache-*` **e** o rótulo `com.gitlab.gitlab-runner.managed=true`.
 Volume montado por qualquer container, rodando ou parado, nunca sai. O último uso é o mais novo entre a criação do
-volume, o mtime de qualquer entrada e o atime dos arquivos: o cache que o job só restaurou também conta, e um volume
-que um job acabou de criar não entra como candidato. Volume fora do padrão não sai: vai para o log como "decisão
-humana". Os limites são variáveis de ambiente do script (`DIAS_VOLUME`, `PRESSAO_LIMITE`, `PRESSAO_ALVO`,
-`POUPA_HORAS` e outros, no topo do arquivo).
+volume, o mtime de qualquer entrada e o atime dos arquivos, e um volume que um job acabou de criar não entra como
+candidato. Volume fora do padrão, no nome ou no rótulo, não sai: vai para o log como "decisão humana". Os limites são
+variáveis de ambiente do script (`DIAS_VOLUME`, `PRESSAO_LIMITE`, `PRESSAO_ALVO`, `POUPA_HORAS`, `DADOS` e outros, no
+topo do arquivo).
+
+Limitações conhecidas:
+
+- **Atime tem resolução de um dia.** Com `relatime`, a leitura só move o atime quando ele é anterior ao mtime ou tem
+  mais de 24 h; com `noatime`, nunca. O cache que o job só restaurou conta para os 7 dias do modo diário, mas não
+  para as 3 h da pressão: sob pressão, um cache lido há pouco pode sair. O custo é o job seguinte refazer o cache.
+- **Imagem e build cache podem sair entre o pull e o container.** A limpeza de imagens e a do build cache não sabem
+  que um job acabou de baixar uma imagem antiga: se rodarem entre o pull e a criação do container, o job falha por
+  imagem ausente e precisa ser repetido. A janela é pequena às 04:30, mas o `Persistent=true` do timer diário dispara
+  a rotina no boot, quando o runner já está pegando jobs.
 
 ### Limpeza da máquina de dev
 
@@ -452,12 +462,13 @@ máquina, com o título `Alarme de disco: <máquina>`:
 |---|---|
 | 75% | **Aviso**: abre a issue (`tipo::relato`, `produto::plataforma`), ou comenta na que estiver aberta |
 | 85% | **Acionável**: comenta e põe `prioridade::P2`; enquanto ficar acima, comenta de novo uma vez por dia |
-| Desceu de 85% | Comenta e tira `prioridade::P2` |
+| Abaixo de 80%, vindo de acionável | Comenta e tira `prioridade::P2` |
 | Abaixo de 70% | Comenta "Normalizado" e fecha a issue, tirando as etiquetas de etapa (`Em andamento`, `Em validação`, `Bloqueado`) |
 
-Entre 70% e 75% o nível anterior se mantém (histerese), para a issue não abrir e fechar a cada rodada. O texto da
-issue traz o `df` da montagem e onde ficam a limpeza e o log da máquina (variável `LIMPEZA` ou parâmetro `-Limpeza`).
-Se a API do GitLab falha, o estado não avança e a próxima rodada tenta de novo; a falha fica no journal, no
+Entre 70% e 75%, e entre 80% e 85% para quem já está acionável, o nível anterior se mantém (histerese), para a issue não
+abrir e fechar nem o P2 ligar e desligar a cada rodada. O texto da issue traz o `df` da montagem e onde ficam a limpeza
+e o log da máquina (variável `LIMPEZA` ou parâmetro `-Limpeza`). Se a medida do disco ou a API do GitLab falha, o estado
+não avança e a próxima rodada tenta de novo: uma falha da API nunca passa por issue fechada. A falha fica no journal, no
 `alarme-disco.log` do Mac ou no resultado da tarefa agendada.
 
 O token é um token de **projeto** do engineering, um por máquina, com nome `alarme-disco <máquina>`, papel Reporter,
@@ -470,7 +481,7 @@ lido para um arquivo temporário de cabeçalho: nunca aparece na linha de comand
 | Linux, sistema | `/etc/alarme-disco/token` (root, 600) | `/var/lib/alarme-disco/estado` | root, `alarme-disco.timer` de sistema |
 | Linux, usuário | `~/.config/alarme-disco/token` (600) | `~/.local/state/alarme-disco/estado` | timer de usuário, com linger |
 | macOS | `~/.config/alarme-disco/token` (600) | `~/.local/state/alarme-disco/estado` | LaunchAgent `cloud.evocode.alarme-disco` |
-| Windows | `C:\ProgramData\alarme-disco\token` (só SYSTEM e Administrators) | `C:\ProgramData\alarme-disco\estado` | tarefa agendada `Alarme de disco`, como SYSTEM |
+| Windows | `C:\ProgramData\alarme-disco\token` (só SYSTEM e Administradores) | `C:\ProgramData\alarme-disco\estado` | tarefa agendada `Alarme de disco`, como SYSTEM |
 
 Os tokens vencem em um ano; o lembrete de renovação é uma issue do engineering. Para renovar sem trocar a
 configuração: `POST /projects/107/access_tokens/<id>/rotate` com `expires_at`, gravar o token novo como abaixo e rodar
@@ -496,14 +507,19 @@ mkdir -p ~/.config/alarme-disco && chmod 700 ~/.config/alarme-disco
 read -rsp 'Token: ' T && echo && (umask 077 && printf '%s' "$T" >~/.config/alarme-disco/token); unset T
 ```
 
-Windows, em PowerShell como administrador:
+Windows, em PowerShell como administrador. O `icacls` usa os SIDs (`S-1-5-18` = SYSTEM, `S-1-5-32-544` =
+Administradores) porque os nomes mudam com o idioma do Windows: no pt-BR, `SYSTEM` e `Administrators` não existem, o
+`icacls` falha e a pasta continua herdando a permissão de leitura do grupo Usuários. Por isso a saída fica na tela e o
+erro para o bloco antes de gravar o token:
 
 ```powershell
 $d = 'C:\ProgramData\alarme-disco'
 New-Item -ItemType Directory -Force -Path $d | Out-Null
-icacls $d /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
+icacls $d /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+if ($LASTEXITCODE) { throw 'icacls falhou: o token não foi gravado' }
 $s = Read-Host 'Token' -AsSecureString
 [IO.File]::WriteAllText("$d\token", [Net.NetworkCredential]::new('', $s).Password); Remove-Variable s
+icacls "$d\token"   # só SYSTEM (SISTEMA) e Administradores, sem Usuários
 ```
 
 **2. Scripts e agendamento.** As unidades e o plist trazem o nome da máquina (`MAQUINA`) e o texto `LIMPEZA` das
@@ -565,7 +581,10 @@ máquina nova, passe os dois no `-Argument` da tarefa.
 **3. Conferir.** Com o disco abaixo de 75%, a primeira rodada não abre issue: sai com 0 e grava `0 - 0` no arquivo
 de estado. Token errado ou sem acesso aparece só quando o disco passa de 75%, então confira o token antes, com
 `curl -sS -o /dev/null -w '%{http_code}\n' -H @<(printf 'PRIVATE-TOKEN: %s' "$(cat ARQUIVO_DO_TOKEN)") https://gitlab.evocode.cloud/api/v4/projects/107`
-(200 = ok).
+(200 = ok). No Windows, `icacls C:\ProgramData\alarme-disco\token` mostra só SYSTEM (no pt-BR,
+`AUTORIDADE NT\SISTEMA`) e Administradores (`BUILTIN\Administradores`). Se aparecer `Usuários` ou `Users`, rode de
+novo o `icacls` da pasta acima e depois `icacls "C:\ProgramData\alarme-disco\*" /reset`, que refaz a permissão dos
+arquivos a partir da pasta.
 
 ## Custo
 
