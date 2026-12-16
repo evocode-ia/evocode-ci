@@ -29,14 +29,14 @@
 # Uso, só dependências e SAST, em todo pipeline que o inclui:
 #
 #   include:
-#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@<versão>
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@1.6.0
 #
 # Com a imagem: o `trivy:imagem` precisa rodar depois da publicação e só
 # quando ela acontece. Repita no projeto as `rules` do job que publica e
 # ponha-o no `needs` (mesmo nome de job: o projeto acrescenta as chaves):
 #
 #   include:
-#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@<versão>
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@1.6.0
 #       inputs:
 #         image-ref: $CI_REGISTRY_IMAGE:prod-$SHA7
 #

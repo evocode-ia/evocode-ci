@@ -68,7 +68,7 @@ Desde 09/12/2026 a fonte da verdade é o GitLab próprio (`gitlab.evocode.cloud`
 | [`laravel-ci`](templates/laravel-ci.yml) | `laravel-ci.yml` | Roda na imagem de CI `php:<php>-node<node>` deste projeto, sem `setup-php` por job; MySQL por `services` |
 | [`publish-image`](templates/publish-image.yml) | `publish-image.yml` | BuildKit rootless (o runner não tem privileged nem Docker); cache no registry do GitLab; `tags` aceita `$SHA7` e variáveis |
 | [`secret-scan`](templates/secret-scan.yml) | — (só GitLab, desde a 1.3.0) | Varredura de segredo (gitleaks fixado por SHA-256) para qualquer repositório, sozinho ou junto de outra CI; roda em todo pipeline que o inclui |
-| [`security-scan`](templates/security-scan.yml) | — (só GitLab, ainda sem versão publicada) | Trivy (CVE de dependência e de imagem, fixado por SHA-256), SBOM CycloneDX e o SAST do GitLab; resultado como artefato |
+| [`security-scan`](templates/security-scan.yml) | — (só GitLab, desde a 1.6.0) | Trivy (CVE de dependência e de imagem, fixado por SHA-256), SBOM CycloneDX e o SAST do GitLab; resultado como artefato |
 
 ```yaml
 include:
@@ -128,7 +128,7 @@ para ler depois. Exceção conferida vai no `.trivyignore` do projeto, um ID por
 
 ```yaml
 include:
-  - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@<versão>
+  - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@1.6.0
     inputs:
       # Opcional: a imagem que o publish-image acabou de publicar.
       image-ref: $CI_REGISTRY_IMAGE:prod-$SHA7
