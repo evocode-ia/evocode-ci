@@ -10,10 +10,14 @@
 # as `hml-`, mais frequentes, empurrariam a `prod-` em produção para fora.
 #
 # O que o job considera:
-#   - só tags no formato `<prefixo>-<7 hex>`; `sha-`, `v*`, `latest` e o
-#     `buildcache` não são tocados;
+#   - só tags no formato `<prefixo>-<7 hex>`, em todos os repositórios do
+#     projeto: `sha-`, `v*`, `latest` e as tags do `buildcache` (que seguem o
+#     `cache-scope`) não casam e ficam;
 #   - a ordem é a data de criação da imagem (`created_at` da API), com fuso;
-#     tag sem data fica, com aviso;
+#     tag sem data fica, não ocupa vaga e aparece no resumo;
+#   - o job não sabe qual imagem está implantada: a que roda é uma das N mais
+#     novas, a não ser que N merges publiquem antes do deploy dela. Para
+#     segurar uma tag fora da conta, `preserve`;
 #   - `preserve` (regex) tira a tag da conta: ela fica e não ocupa vaga;
 #   - autenticação pelo `CI_JOB_TOKEN`, que a API do registry aceita para o
 #     próprio projeto. Quem dispara a pipeline precisa poder apagar tag do
@@ -82,16 +86,21 @@ spec:
         apk add --no-cache curl jq >/dev/null
       fi
 
+      set -f  # nenhum valor de entrada vira glob
+      # Só de 1 a 999, sem zero à esquerda: "010" seria octal na aritmética do sh
+      # e decimal no head, e um número enorme estoura o [ -lt ].
       case "$LIMPEZA_MANTER" in
-        ''|*[!0-9]*) echo "keep precisa ser um inteiro; veio '${LIMPEZA_MANTER}'."; exit 1 ;;
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
+        *) echo "keep precisa ser um inteiro de 1 a 999, sem zero à esquerda; veio '${LIMPEZA_MANTER}'."; exit 1 ;;
       esac
-      if [ "$LIMPEZA_MANTER" -lt 1 ]; then echo "keep precisa ser pelo menos 1; veio ${LIMPEZA_MANTER}."; exit 1; fi
+      prefixos=""
       for prefixo in $LIMPEZA_PREFIXOS; do
         case "$prefixo" in
           *[!a-z0-9]*) echo "Prefixo inválido: '${prefixo}' (só letras minúsculas e números)."; exit 1 ;;
         esac
+        case " $prefixos " in *" $prefixo "*) ;; *) prefixos="${prefixos} ${prefixo}" ;; esac
       done
-      [ -n "$(printf '%s' "$LIMPEZA_PREFIXOS" | tr -d '[:space:]')" ] || { echo "prefixes veio vazio."; exit 1; }
+      [ -n "$prefixos" ] || { echo "prefixes veio vazio."; exit 1; }
       if [ -n "$LIMPEZA_PRESERVAR" ]; then
         set +e; printf 'x\n' | grep -Eq -- "$LIMPEZA_PRESERVAR"; erro=$?; set -e
         [ "$erro" -le 1 ] || { echo "preserve não é uma expressão regular válida: '${LIMPEZA_PRESERVAR}'."; exit 1; }
@@ -112,12 +121,15 @@ spec:
 
       # Lista paginada em $2, um item JSON por linha. Roda no shell principal
       # (nunca dentro de $(...)), para o erro de `pede` encerrar o job.
+      # O teto de 100 páginas (10 mil itens) segura um laço sem fim se a API
+      # passar a ignorar o `page`.
       lista() {
         pagina=1; : > "$2"
         while :; do
           pede "$1?per_page=100&page=${pagina}"
           jq -c '.[]' "$corpo" >> "$2"
           [ "$(jq length "$corpo")" -lt 100 ] && break
+          if [ "$pagina" -ge 100 ]; then echo "Mais de 100 páginas em $1: parei sem apagar nada deste ponto em diante." >&2; exit 1; fi
           pagina=$((pagina + 1))
         done
       }
@@ -129,7 +141,7 @@ spec:
             | (if ($z | startswith("-")) then -1 else 1 end) * (($z[1:3] | tonumber) * 3600 + ($z[3:5] | tonumber) * 60) end);
         (.created_at // "") | if . == "" then "" else (try epoca catch "") end'
 
-      apagadas=0; falhas=""
+      apagadas=0; falhas=""; sem_data=""
       lista "$base" "$itens"
       repositorios="$(jq -r '"\(.id) \(.path)"' "$itens")"
       [ -n "$repositorios" ] || { echo "O projeto não tem repositório no registry."; exit 0; }
@@ -137,7 +149,7 @@ spec:
       while read -r id caminho; do
         lista "${base}/${id}/tags" "$itens"
         nomes="$(jq -r '.name' "$itens")"
-        for prefixo in $LIMPEZA_PREFIXOS; do
+        for prefixo in $prefixos; do
           candidatas="$(printf '%s\n' "$nomes" | grep -E "^${prefixo}-[0-9a-f]{7}\$" || true)"
           if [ -n "$candidatas" ] && [ -n "$LIMPEZA_PRESERVAR" ]; then
             for t in $(printf '%s\n' "$candidatas" | grep -E -- "$LIMPEZA_PRESERVAR" || true); do
@@ -151,15 +163,23 @@ spec:
           for t in $candidatas; do
             pede "${base}/${id}/tags/${t}"
             quando="$(jq -r "$epoca" "$corpo")"
-            if [ -z "$quando" ]; then echo "${caminho}:${t} — sem data de criação legível: fica."; continue; fi
+            if [ -z "$quando" ]; then echo "${caminho}:${t} — sem data de criação legível: fica."; sem_data="${sem_data} ${caminho}:${t}"; continue; fi
             ordem="${ordem}${quando} ${t}
       "
           done
           # Mais nova primeiro; empate pelo nome, para a ordem não variar entre execuções.
           ordenadas="$(printf '%s' "$ordem" | sed '/^$/d' | sort -k1,1nr -k2,2r | cut -d' ' -f2)"
           total="$(printf '%s\n' "$ordenadas" | sed '/^$/d' | wc -l | tr -d ' ')"
+          [ "$total" -gt 0 ] || continue
           ficam="$(printf '%s\n' "$ordenadas" | sed '/^$/d' | head -n "$LIMPEZA_MANTER")"
           saem="$(printf '%s\n' "$ordenadas" | sed '/^$/d' | tail -n +"$((LIMPEZA_MANTER + 1))")"
+          # Trava antes de apagar: as que ficam e as que saem somam o total, sem repetir.
+          n_ficam="$(printf '%s\n' "$ficam" | sed '/^$/d' | wc -l | tr -d ' ')"
+          n_saem="$(printf '%s\n' "$saem" | sed '/^$/d' | wc -l | tr -d ' ')"
+          n_unicas="$(printf '%s\n%s\n' "$ficam" "$saem" | sed '/^$/d' | sort -u | wc -l | tr -d ' ')"
+          if [ "$((n_ficam + n_saem))" -ne "$total" ] || [ "$n_unicas" -ne "$total" ] || [ "$n_ficam" -gt "$LIMPEZA_MANTER" ]; then
+            echo "${caminho} · ${prefixo}-: a divisão não fecha (${n_ficam} ficam, ${n_saem} saem, ${total} no total). Nada foi apagado aqui." >&2; exit 1
+          fi
           echo "${caminho} · ${prefixo}-: ${total} tag(s); ficam as ${LIMPEZA_MANTER} mais novas."
           for t in $ficam; do echo "  fica   ${t}"; done
           for t in $saem; do
@@ -177,4 +197,5 @@ spec:
       EOF
 
       if [ "$LIMPEZA_SIMULAR" = "true" ]; then echo "Simulação: nada foi apagado."; else echo "Tags apagadas: ${apagadas}."; fi
+      [ -z "$sem_data" ] || echo "ATENÇÃO: sem data, estas ficaram fora da conta e nunca saem por aqui:${sem_data}"
       [ -z "$falhas" ] || { echo "Não saíram:${falhas}"; exit 1; }

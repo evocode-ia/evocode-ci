@@ -122,8 +122,11 @@ include:
   e em pipeline agendada ou manual; em merge request, nunca;
 - em cada repositório do registry do projeto, ordena pela data de criação da imagem, com fuso, e
   guarda as `keep` mais novas (padrão 5) de cada prefixo de `prefixes` (padrão `prod hml`);
-- só considera tags `<prefixo>-<7 hex>`: `sha-`, `v*`, `latest` e o `buildcache` não são tocados;
-- `preserve` (regex) segura uma tag fora da conta, e `dry-run: "true"` só lista o que sairia;
+- só considera tags `<prefixo>-<7 hex>`: `sha-`, `v*`, `latest` e as tags do `buildcache` não casam
+  e ficam; tag sem data também fica, fora da conta, e aparece no resumo;
+- não sabe qual imagem está implantada: a que roda é uma das 5 mais novas, a não ser que 5 merges
+  publiquem antes do deploy dela; `preserve` (regex) segura uma tag fora da conta;
+- `keep` vai de 1 a 999; `dry-run: "true"` só lista o que sairia;
 - usa o `CI_JOB_TOKEN`, sem token novo; quem dispara a pipeline precisa ser Developer ou mais;
 - tag que não sai (protegida, sem permissão) reprova o job com o nome dela, e as outras seguem.
 

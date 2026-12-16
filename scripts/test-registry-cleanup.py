@@ -44,9 +44,11 @@ def script():
 class Registry:
     """Estado da API simulada: {id: (caminho, {tag: created_at ou None})}."""
 
-    def __init__(self, repositorios, recusar=(), status_token=200):
+    def __init__(self, repositorios, recusar=(), status_token=200, quebrar=(), sumir=()):
         self.repositorios = repositorios
         self.recusar = set(recusar)
+        self.quebrar = set(quebrar)  # tags cujo GET de detalhe responde 500
+        self.sumir = set(sumir)  # tags listadas que o DELETE já não acha (404)
         self.status_token = status_token
         self.apagadas = []
         self.trava = threading.Lock()
@@ -96,6 +98,8 @@ def servidor(registry):
                 itens = [{"name": nome, "path": f"{caminho}:{nome}"} for nome in sorted(tags)]
                 return self.responde(200, self.pagina(itens, consulta))
             nome = resto[2]
+            if nome in registry.quebrar:
+                return self.responde(500, {"message": "500 Internal Server Error"})
             if nome not in tags:
                 return self.responde(404, {"message": "404 Tag Not Found"})
             return self.responde(200, {"name": nome, "created_at": tags[nome]})
@@ -107,6 +111,9 @@ def servidor(registry):
             repo, nome = int(resto[0]), resto[2]
             if nome in registry.recusar:
                 return self.responde(403, {"message": "403 Forbidden"})
+            if nome in registry.sumir:
+                registry.repositorios[repo][1].pop(nome, None)
+                return self.responde(404, {"message": "404 Tag Not Found"})
             with registry.trava:
                 if registry.repositorios[repo][1].pop(nome, "ausente") == "ausente":
                     return self.responde(404)
@@ -167,6 +174,7 @@ def projeto_padrao():
     tags = {f"prod-{sha(i)}": quando(i * 10) for i in range(1, 9)}  # 8 prod-
     tags |= {f"hml-{sha(100 + i)}": quando(i * 10 + 1) for i in range(1, 8)}  # 7 hml-
     tags |= {"sha-0abcdef": quando(1), "v1.0.0": quando(2), "latest": quando(3), "prod-feature": quando(4)}
+    tags["prod-ddddddd"] = None  # sem data, no meio das prod-: fica e não ocupa vaga
     return Registry({7: ("grupo/app", tags), 8: ("grupo/app/buildcache", {"app": quando(5), "prod-1234567": None})})
 
 
@@ -174,7 +182,9 @@ def projeto_padrao():
 r = projeto_padrao()
 codigo, saida = rodar(r)
 esperadas = {f"prod-{sha(i)}" for i in (1, 2, 3)} | {f"hml-{sha(101)}", f"hml-{sha(102)}"}
-confere("guarda 5 de cada prefixo", codigo == 0 and set(r.apagadas) == esperadas, saida)
+confere("guarda 5 de cada prefixo", codigo == 0 and set(r.apagadas) == esperadas and "Tags apagadas: 5." in saida, saida)
+confere("tag sem data no meio fica e aparece no resumo", "prod-ddddddd" in r.restantes(7)
+        and "ATENÇÃO: sem data" in saida and "grupo/app:prod-ddddddd" in saida, saida)
 confere("não toca em sha-, v*, latest, prod-feature nem buildcache", codigo == 0 and
         {"sha-0abcdef", "v1.0.0", "latest", "prod-feature"} <= set(r.restantes(7)) and r.restantes(8) == ["app", "prod-1234567"], saida)
 confere("tag sem data fica, com aviso", "prod-1234567 — sem data de criação legível: fica." in saida, saida)
@@ -205,6 +215,30 @@ codigo, saida = rodar(r, preserve=f"^prod-{sha(1)}$")
 confere("preserve protege a tag casada", codigo == 0 and f"prod-{sha(1)}" in r.restantes(7)
         and set(r.apagadas) == {f"prod-{sha(2)}", f"prod-{sha(3)}", f"hml-{sha(101)}", f"hml-{sha(102)}"}, saida)
 
+# 5b. Prefixo repetido conta uma vez só.
+r = projeto_padrao()
+codigo, saida = rodar(r, prefixes="prod prod")
+confere("prefixo repetido conta uma vez", codigo == 0 and set(r.apagadas) == {f"prod-{sha(i)}" for i in (1, 2, 3)}, saida)
+
+# 5c. Exatamente 100 tags: a página 2 vem vazia e a conta fecha.
+r = Registry({4: ("app", {f"hml-{sha(i)}": quando(i) for i in range(100)})})
+codigo, saida = rodar(r)
+confere("exatamente 100 tags", codigo == 0 and r.restantes(4) == sorted(f"hml-{sha(i)}" for i in range(95, 100)), saida)
+
+# 5d. DELETE que já não acha a tag (404) não é erro.
+r = projeto_padrao()
+r.sumir = {f"prod-{sha(1)}"}
+codigo, saida = rodar(r)
+confere("DELETE 404 não reprova", codigo == 0 and "(já não existia)" in saida and "Tags apagadas: 4." in saida, saida)
+
+# 5e. Erro da API no meio: o repositório afetado fica intacto e o job reprova.
+r = projeto_padrao()
+r.repositorios[9] = ("grupo/app/outro", {f"prod-{sha(200 + i)}": quando(i) for i in range(8)})
+r.quebrar = {f"prod-{sha(203)}"}
+codigo, saida = rodar(r)
+confere("erro da API no meio reprova sem apagar no repositório afetado", codigo == 1 and "HTTP 500" in saida
+        and len(r.restantes(9)) == 8 and set(r.apagadas) == esperadas, saida)
+
 # 6. Remoção recusada reprova o job, nomeia a tag e as outras seguem.
 r = projeto_padrao()
 r.recusar = {f"prod-{sha(1)}"}
@@ -220,8 +254,12 @@ confere("token recusado explica e para", codigo == 1 and "Developer ou mais" in 
 
 # 8. Entradas inválidas param antes de chamar a API.
 for nome, entradas, trecho in [
-    ("keep zero", {"keep": "0"}, "pelo menos 1"),
-    ("keep não numérico", {"keep": "cinco"}, "precisa ser um inteiro"),
+    ("keep zero", {"keep": "0"}, "de 1 a 999"),
+    ("keep não numérico", {"keep": "cinco"}, "de 1 a 999"),
+    ("keep com zero à esquerda (octal)", {"keep": "010"}, "de 1 a 999"),
+    ("keep enorme (estouro)", {"keep": "18446744073709551615"}, "de 1 a 999"),
+    ("keep acima de 999", {"keep": "1000"}, "de 1 a 999"),
+    ("keep negativo", {"keep": "-5"}, "de 1 a 999"),
     ("prefixo com hífen", {"prefixes": "prod-"}, "Prefixo inválido"),
     ("preserve inválida", {"preserve": "prod-("}, "não é uma expressão regular válida"),
 ]:
