@@ -9,7 +9,7 @@ param(
   [string]$BuildsDir = 'C:\gl\b',
   [string]$CacheDir = 'C:\gl\c',
   [int]$DiasSemUso = 7,
-  [int]$DiasCache = 14,
+  [int]$DiasCache = 7,
   [int]$LivreMinGB = 20,
   [string]$Log = 'C:\GitLab-Runner\limpeza.log'
 )

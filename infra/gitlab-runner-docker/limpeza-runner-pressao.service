@@ -1,0 +1,9 @@
+[Unit]
+Description=Limpeza por pressão do cache do GitLab Runner (acima de 70%, até 60%)
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/limpeza-runner-docker pressao
+Nice=10
+IOSchedulingClass=idle

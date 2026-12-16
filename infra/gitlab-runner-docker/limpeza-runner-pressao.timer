@@ -1,0 +1,6 @@
+[Unit]
+Description=Limpeza por pressão do cache do GitLab Runner (de hora em hora)
+[Timer]
+OnCalendar=*-*-* *:15:00
+[Install]
+WantedBy=timers.target

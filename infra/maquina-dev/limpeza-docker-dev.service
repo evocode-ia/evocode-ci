@@ -1,0 +1,7 @@
+[Unit]
+Description=Limpeza diária do Docker da máquina de dev (só o seguro; pendências em ~/.local/state/limpeza-docker-dev)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/limpeza-docker-dev
+Nice=10
+IOSchedulingClass=idle

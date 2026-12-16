@@ -1,0 +1,9 @@
+[Unit]
+Description=Limpeza diária do Docker do GitLab Runner (containers, imagens, build cache, volumes de cache sem uso há 7 dias)
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/limpeza-runner-docker diario
+Nice=10
+IOSchedulingClass=idle

@@ -10,7 +10,7 @@ set -uo pipefail
 BUILDS="${BUILDS:-$HOME/gl/b}"
 CACHE="${CACHE:-$HOME/gl/c}"
 DIAS_SEM_USO="${DIAS_SEM_USO:-7}"
-DIAS_CACHE="${DIAS_CACHE:-14}"
+DIAS_CACHE="${DIAS_CACHE:-7}"
 LIVRE_MIN_GB="${LIVRE_MIN_GB:-15}"
 LOG="${LOG:-$HOME/gitlab-runner/limpeza.log}"
 
