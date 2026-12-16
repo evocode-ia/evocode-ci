@@ -68,6 +68,7 @@ Desde 09/12/2026 a fonte da verdade é o GitLab próprio (`gitlab.evocode.cloud`
 | [`laravel-ci`](templates/laravel-ci.yml) | `laravel-ci.yml` | Roda na imagem de CI `php:<php>-node<node>` deste projeto, sem `setup-php` por job; MySQL por `services` |
 | [`publish-image`](templates/publish-image.yml) | `publish-image.yml` | BuildKit rootless (o runner não tem privileged nem Docker); cache no registry do GitLab; `tags` aceita `$SHA7` e variáveis |
 | [`secret-scan`](templates/secret-scan.yml) | — (só GitLab, desde a 1.3.0) | Varredura de segredo (gitleaks fixado por SHA-256) para qualquer repositório, sozinho ou junto de outra CI; roda em todo pipeline que o inclui |
+| [`security-scan`](templates/security-scan.yml) | — (só GitLab, desde a 1.6.0) | Trivy (CVE de dependência e de imagem, fixado por SHA-256), SBOM CycloneDX e o SAST do GitLab; resultado como artefato |
 
 ```yaml
 include:
@@ -106,6 +107,53 @@ Projeto cuja CI herdada ainda não pode rodar aqui pode apontar o "CI/CD configu
 exigem que quem dispara o pipeline consiga ler este projeto.
 
 Os workflows do Actions continuam neste repositório para quem ainda chama `uses:` pelo GitHub.
+
+### Varredura de segurança: `security-scan`
+
+Decisão D6 da auditoria de CI (`evocode-ia/plataforma/engineering#3`): Trivy para CVE de dependência e
+de imagem, SBOM e o SAST do GitLab onde a linguagem é coberta. No GitLab Free/CE o resultado não
+aparece na MR nem num painel: fica nos artefatos do job, por 90 dias. Segredo continua com o
+`secret-scan` (ou `secret-scan: true` no `laravel-ci`); os dois andam juntos.
+
+| Job | O que faz | Artefatos |
+|---|---|---|
+| `trivy:dependencias` | Lê os lockfiles do repositório (`composer.lock`, `package-lock.json` e os outros que o Trivy conhece). Ligado por padrão (`dependencies`) | `trivy-dependencias.json` (todas as severidades) e `sbom-repositorio.cdx.json` |
+| `trivy:imagem` | Lê uma imagem já publicada, direto do registry, sem daemon Docker. Só existe com `image-ref` | `trivy-imagem.json` e `sbom-imagem.cdx.json` |
+| jobs do SAST | Template `Jobs/SAST.gitlab-ci.yml` do GitLab (analisador baseado em Semgrep no Free). Ligado por padrão (`sast`) | o relatório JSON de cada analisador |
+
+O gate reprova o job quando há vulnerabilidade com severidade em `severity` (padrão `CRITICAL`) e,
+com `ignore-unfixed` (padrão `true`), só a que já tem versão corrigida. O relatório JSON traz todas,
+para ler depois. Exceção conferida vai no `.trivyignore` do projeto, um ID por linha, com
+`exp:AAAA-MM-DD` para vencer.
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@1.6.0
+    inputs:
+      # Opcional: a imagem que o publish-image acabou de publicar.
+      image-ref: $CI_REGISTRY_IMAGE:prod-$SHA7
+
+# O trivy:imagem roda depois da publicação e só quando ela acontece: repita
+# as rules do job que publica e ponha-o no needs.
+trivy:imagem:
+  needs: [publish-image]
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
+```
+
+Cuidados:
+
+- **Os jobs do SAST entram no estágio `test`.** Projeto que redefine `stages` precisa manter o
+  `test`; sem ele, a pipeline nem é criada. Quem não quer o SAST passa `sast: false`.
+- **O SAST do template roda em pipeline de branch.** Em pipeline de merge request, só com a
+  configuração que a documentação do GitLab descreve; o `trivy:dependencias` roda nos dois.
+- **Os jobs não baixam artefato de estágio anterior** (`dependencies: []`): `vendor/` ou
+  `node_modules/` de outro job entrariam no SBOM como se fossem do repositório.
+- **A imagem é lida com o token do job**, e só quando ela está no registry desta instância; as
+  credenciais não vão para outro registry.
+- **Primeira adoção:** rode uma vez com o gate antes de exigir o verde. O que reprovar é
+  atualização de dependência ou de imagem base, ou exceção conferida no `.trivyignore`.
+
 
 ## Destaques
 
@@ -415,8 +463,13 @@ evocode-ci/
 
 ## Testes e qualidade
 
-Este repositório não tem suíte de testes própria: o conteúdo dos arquivos `.yml` **é** o artefato.
-Cada mudança é validada pelo consumo real. Abra um PR num projeto consumidor apontando para a branch
+O conteúdo dos arquivos `.yml` **é** o artefato, e cada mudança é validada pelo consumo real. Os
+componentes do GitLab têm, além disso, verificação na pipeline deste projeto:
+`scripts/check-components.py` (entradas declaradas e usadas), `scripts/test-secret-scan.py` (o job
+`segredos`) e `scripts/test-security-scan.py` (os jobs do Trivy, contra lockfiles de teste e uma
+imagem pública).
+
+Para os workflows do Actions: Abra um PR num projeto consumidor apontando para a branch
 antes de mover a tag `v1`:
 
 ```yaml

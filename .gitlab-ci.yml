@@ -46,6 +46,24 @@ componentes:segredos:
     - apk add --no-cache git curl tar python3 py3-yaml >/dev/null
     - python3 scripts/test-secret-scan.py
 
+# Os jobs do Trivy do security-scan, rodados sobre lockfiles de teste e uma
+# imagem pública: reprova CVE crítica corrigível, respeita o .trivyignore e a
+# severidade, e deixa relatório e SBOM. A base do Trivy fica no cache.
+componentes:seguranca:
+  stage: validate
+  image: alpine:3.24.4
+  interruptible: true
+  timeout: 15m
+  variables:
+    TRIVY_TESTE_CACHE: $CI_PROJECT_DIR/.cache/trivy-teste
+  cache:
+    key: trivy-teste
+    paths: [.cache/trivy-teste]
+    when: always
+  script:
+    - apk add --no-cache git curl tar python3 py3-yaml >/dev/null
+    - python3 scripts/test-security-scan.py
+
 .buildkit:
   # Runner só de build: os jobs de imagem precisam criar namespace de usuário,
   # que o perfil padrão de seccomp/AppArmor do Docker barra no runner geral.

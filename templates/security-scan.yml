@@ -1,0 +1,195 @@
+# Varredura de segurança da casa — componente de CI/CD do GitLab.
+#
+# Decisão D6 (evocode-ia/plataforma/engineering#3): Trivy para CVE de
+# dependência e de imagem, SBOM CycloneDX e o SAST do GitLab onde a linguagem
+# é coberta. No GitLab Free/CE o resultado não aparece na MR: sai como
+# artefato do job. A varredura de segredo (gitleaks) é o componente
+# `secret-scan`, ou o `secret-scan: true` do laravel-ci.
+#
+# Três partes, cada uma ligada por entrada:
+#
+#   trivy:dependencias  os lockfiles do repositório (composer.lock,
+#                       package-lock.json e o que mais o Trivy conhece):
+#                       relatório JSON completo, SBOM do repositório e gate
+#                       por severidade. Ligado por padrão.
+#   trivy:imagem        uma imagem já publicada (`image-ref`): relatório JSON,
+#                       SBOM da imagem e o mesmo gate. Só existe quando
+#                       `image-ref` é preenchido.
+#   SAST do GitLab      o template `Jobs/SAST.gitlab-ci.yml`; os jobs dele
+#                       entram no estágio `test`, que precisa existir. Ligado
+#                       por padrão.
+#
+# O gate reprova o job quando acha vulnerabilidade com severidade em
+# `severity` (padrão: só CRITICAL) e, com `ignore-unfixed` (padrão), só a que
+# já tem versão corrigida: a que não tem correção não é acionável e só
+# ensinaria a ignorar o job vermelho. Exceção conferida vai no `.trivyignore`
+# do projeto (um ID por linha, com `exp:AAAA-MM-DD` para vencer), que o Trivy
+# lê da raiz do checkout.
+#
+# Uso, só dependências e SAST, em todo pipeline que o inclui:
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@1.6.0
+#
+# Com a imagem: o `trivy:imagem` precisa rodar depois da publicação e só
+# quando ela acontece. Repita no projeto as `rules` do job que publica e
+# ponha-o no `needs` (mesmo nome de job: o projeto acrescenta as chaves):
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/security-scan@1.6.0
+#       inputs:
+#         image-ref: $CI_REGISTRY_IMAGE:prod-$SHA7
+#
+#   trivy:imagem:
+#     needs: [publish-image]
+#     rules:
+#       - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
+spec:
+  inputs:
+    stage:
+      description: Estágio dos jobs do Trivy. O padrão `test` existe em todo pipeline do GitLab (e o SAST exige `test` de qualquer forma).
+      default: test
+    image:
+      description: Imagem dos jobs do Trivy. Precisa de `apk` (ou já trazer curl, tar e envsubst); a padrão é pública, sem depender do registry do ci-templates.
+      default: alpine:3.24.4
+    trivy-version:
+      description: Versão do Trivy. Trocar exige trocar o trivy-sha256 junto.
+      default: "0.77.0"
+    trivy-sha256:
+      description: SHA-256 do trivy_<versão>_Linux-64bit.tar.gz da release oficial (arquivo trivy_<versão>_checksums.txt). O job confere antes de executar.
+      default: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+    severity:
+      description: Severidades que reprovam o job, separadas por vírgula (UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL). O relatório JSON traz todas.
+      default: CRITICAL
+    ignore-unfixed:
+      description: Só reprova por vulnerabilidade que já tem versão corrigida. O relatório JSON traz as duas.
+      type: boolean
+      default: true
+    dependencies:
+      description: Liga o job `trivy:dependencias` (lockfiles do repositório e SBOM do repositório).
+      type: boolean
+      default: true
+    image-ref:
+      description: "Imagem a varrer no job `trivy:imagem` (`registro/caminho:tag`). Aceita variáveis de CI e `$SHA7` (os 7 primeiros caracteres do commit, como no publish-image). Vazio: o job não existe."
+      default: ""
+    image-stage:
+      description: Estágio do `trivy:imagem`. O padrão `.post` roda depois de todos os estágios, inclusive o `deploy` em que o publish-image publica.
+      default: .post
+    sast:
+      description: Inclui o SAST do GitLab (`Jobs/SAST.gitlab-ci.yml`). Os jobs dele entram no estágio `test` e só rodam onde há linguagem coberta.
+      type: boolean
+      default: true
+---
+
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+    rules:
+      - if: '"$[[ inputs.sast ]]" == "true"'
+
+# Instalação e conferência do Trivy, comum aos dois jobs. Sem âncora YAML:
+# o bloco de cada job fica legível sozinho e o teste lê o `script` como está.
+.security-scan-trivy:
+  image: $[[ inputs.image ]]
+  interruptible: true
+  timeout: 20m
+  # Não baixa artefato de estágio anterior: vendor/ ou node_modules/ de outro
+  # job entrariam na varredura e no SBOM como se fossem do repositório.
+  dependencies: []
+  variables:
+    TRIVY_VERSION_PINNED: "$[[ inputs.trivy-version ]]"
+    TRIVY_SHA256_PINNED: "$[[ inputs.trivy-sha256 ]]"
+    # Prefixo SCAN_, não TRIVY_: o Trivy lê toda variável TRIVY_* como
+    # configuração, e a severidade do gate não pode valer para o relatório.
+    SCAN_SEVERITY: "$[[ inputs.severity ]]"
+    SCAN_IGNORE_UNFIXED: "$[[ inputs.ignore-unfixed ]]"
+    SCAN_CACHE: $CI_PROJECT_DIR/.cache/trivy
+  # A base de vulnerabilidades (~80 MB) fica no cache do runner; o Trivy
+  # baixa outra quando a guardada passa da validade.
+  cache:
+    key: trivy-$[[ inputs.trivy-version ]]
+    paths: [.cache/trivy]
+    when: always
+  artifacts:
+    when: always
+    expire_in: 90 days
+
+"trivy:dependencias":
+  extends: .security-scan-trivy
+  stage: $[[ inputs.stage ]]
+  rules:
+    - if: '"$[[ inputs.dependencies ]]" == "true"'
+  artifacts:
+    paths:
+      - trivy-dependencias.json
+      - sbom-repositorio.cdx.json
+  script:
+    - if command -v apk >/dev/null 2>&1; then apk add --no-cache curl tar >/dev/null; fi
+    - |
+      dir=$(mktemp -d)
+      curl -fsSLo "$dir/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION_PINNED}/trivy_${TRIVY_VERSION_PINNED}_Linux-64bit.tar.gz"
+      echo "${TRIVY_SHA256_PINNED}  $dir/trivy.tar.gz" | sha256sum -c -
+      tar -xzf "$dir/trivy.tar.gz" -C /usr/local/bin trivy
+      trivy --version
+    # SBOM do repositório: o que os lockfiles declaram, sem consultar a base.
+    - trivy fs --cache-dir "$SCAN_CACHE" --skip-dirs .cache --no-progress --format cyclonedx --output sbom-repositorio.cdx.json .
+    # Relatório completo, todas as severidades, com e sem correção: é o que
+    # se lê depois, no artefato.
+    - trivy fs --cache-dir "$SCAN_CACHE" --skip-dirs .cache --no-progress --scanners vuln --format json --output trivy-dependencias.json .
+    # Gate: tabela no log só com o que reprova.
+    - |
+      set -- --severity "$SCAN_SEVERITY"
+      [ "$SCAN_IGNORE_UNFIXED" = "true" ] && set -- "$@" --ignore-unfixed
+      echo "==> trivy: dependências (reprova em ${SCAN_SEVERITY}; só com correção: ${SCAN_IGNORE_UNFIXED})"
+      trivy fs --cache-dir "$SCAN_CACHE" --skip-dirs .cache --no-progress --scanners vuln --skip-db-update "$@" --exit-code 1 --format table .
+
+"trivy:imagem":
+  extends: .security-scan-trivy
+  stage: $[[ inputs.image-stage ]]
+  rules:
+    - if: '"$[[ inputs.image-ref ]]" != ""'
+  artifacts:
+    paths:
+      - trivy-imagem.json
+      - sbom-imagem.cdx.json
+  variables:
+    # Sem expansão pelo GitLab: `$SHA7` só existe no script.
+    SCAN_IMAGE_REF:
+      value: $[[ inputs.image-ref ]]
+      expand: false
+  script:
+    - if command -v apk >/dev/null 2>&1; then apk add --no-cache curl tar gettext >/dev/null; fi
+    - |
+      dir=$(mktemp -d)
+      curl -fsSLo "$dir/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION_PINNED}/trivy_${TRIVY_VERSION_PINNED}_Linux-64bit.tar.gz"
+      echo "${TRIVY_SHA256_PINNED}  $dir/trivy.tar.gz" | sha256sum -c -
+      tar -xzf "$dir/trivy.tar.gz" -C /usr/local/bin trivy
+      trivy --version
+    - |
+      SHA7="$(printf '%.7s' "${CI_COMMIT_SHA:-}")"; export SHA7
+      ref="$(printf '%s' "$SCAN_IMAGE_REF" | envsubst)"
+      case "$ref" in */:*|*:|:*|"") echo "image-ref '${SCAN_IMAGE_REF}' virou '${ref}': alguma variável veio vazia."; exit 1 ;; esac
+      printf '%s' "$ref" > "$CI_PROJECT_DIR/.scan-image-ref"
+      echo "Imagem: ${ref}"
+    # Login só no registry desta instância, com o token do job: credencial em
+    # TRIVY_USERNAME/TRIVY_PASSWORD iria para todo registry que o Trivy tocar.
+    - |
+      ref="$(cat "$CI_PROJECT_DIR/.scan-image-ref")"
+      if [ -n "${CI_REGISTRY:-}" ] && [ "${ref#"$CI_REGISTRY"/}" != "$ref" ]; then
+        printf '%s' "$CI_REGISTRY_PASSWORD" | trivy registry login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+      fi
+    # O job não tem daemon Docker: a imagem vem direto do registry. Uma vez
+    # baixadas, as camadas ficam no cache e as duas leituras seguintes não
+    # baixam de novo.
+    - |
+      ref="$(cat "$CI_PROJECT_DIR/.scan-image-ref")"
+      if ! trivy image --cache-dir "$SCAN_CACHE" --image-src remote --no-progress --format cyclonedx --output sbom-imagem.cdx.json "$ref"; then
+        echo "Não consegui ler ${ref}. Se a imagem ainda não foi publicada neste pipeline, o trivy:imagem precisa das mesmas rules do job que publica e dele no needs (exemplo no topo do componente)."
+        exit 1
+      fi
+      trivy image --cache-dir "$SCAN_CACHE" --image-src remote --no-progress --scanners vuln --format json --output trivy-imagem.json "$ref"
+    - |
+      ref="$(cat "$CI_PROJECT_DIR/.scan-image-ref")"
+      set -- --severity "$SCAN_SEVERITY"
+      [ "$SCAN_IGNORE_UNFIXED" = "true" ] && set -- "$@" --ignore-unfixed
+      echo "==> trivy: imagem (reprova em ${SCAN_SEVERITY}; só com correção: ${SCAN_IGNORE_UNFIXED})"
+      trivy image --cache-dir "$SCAN_CACHE" --image-src remote --no-progress --scanners vuln --skip-db-update "$@" --exit-code 1 --format table "$ref"
