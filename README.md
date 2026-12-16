@@ -69,6 +69,7 @@ Desde 09/12/2026 a fonte da verdade é o GitLab próprio (`gitlab.evocode.cloud`
 | [`publish-image`](templates/publish-image.yml) | `publish-image.yml` | BuildKit rootless (o runner não tem privileged nem Docker); cache no registry do GitLab; `tags` aceita `$SHA7` e variáveis |
 | [`secret-scan`](templates/secret-scan.yml) | — (só GitLab, desde a 1.3.0) | Varredura de segredo (gitleaks fixado por SHA-256) para qualquer repositório, sozinho ou junto de outra CI; roda em todo pipeline que o inclui |
 | [`security-scan`](templates/security-scan.yml) | — (só GitLab, desde a 1.6.0) | Trivy (CVE de dependência e de imagem, fixado por SHA-256), SBOM CycloneDX e o SAST do GitLab; resultado como artefato |
+| [`registry-cleanup`](templates/registry-cleanup.yml) | — (só GitLab, desde a 1.7.0) | Guarda as 5 imagens mais novas de cada prefixo (`prod-` e `hml-`) no registry do projeto e apaga o resto, com o token do job |
 
 ```yaml
 include:
@@ -105,6 +106,31 @@ Para repositório sem CI, ou que não é Laravel, o componente `secret-scan` tra
 Projeto cuja CI herdada ainda não pode rodar aqui pode apontar o "CI/CD configuration file" para
 `ci/secret-scan-only.yml@evocode-ia/plataforma/ci-templates`, que roda só a varredura. Os dois
 exigem que quem dispara o pipeline consiga ler este projeto.
+
+Limpeza do registry por prefixo (desde a 1.7.0). A regra de 15/12/2026 manda o registry guardar as
+5 imagens mais novas de cada prefixo: `prod-<7>`, da `main`, e `hml-<7>`, da `develop`. A política
+de limpeza nativa do GitLab não faz isso, porque aplica o `keep_n` a uma lista só, depois do filtro:
+com `^(prod|hml)-` e 5, ficariam 5 no total, e as `hml-` empurrariam para fora a `prod-` que está em
+produção. O componente `registry-cleanup` faz a conta por prefixo:
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/registry-cleanup@1.7.0
+```
+
+- roda no estágio `.post` de push em branch protegida, depois do `publish-image` e só se ele passou,
+  e em pipeline agendada ou manual; em merge request, nunca;
+- em cada repositório do registry do projeto, ordena pela data de criação da imagem, com fuso, e
+  guarda as `keep` mais novas (padrão 5) de cada prefixo de `prefixes` (padrão `prod hml`);
+- só considera tags `<prefixo>-<7 hex>`: `sha-`, `v*`, `latest` e o `buildcache` não são tocados;
+- `preserve` (regex) segura uma tag fora da conta, e `dry-run: "true"` só lista o que sairia;
+- usa o `CI_JOB_TOKEN`, sem token novo; quem dispara a pipeline precisa ser Developer ou mais;
+- tag que não sai (protegida, sem permissão) reprova o job com o nome dela, e as outras seguem.
+
+A política nativa pode continuar ligada para o que não tem prefixo (`sha-` antigas, `buildcache`),
+desde que o `name_regex` dela não case `prod-` nem `hml-`. O espaço volta na coleta de lixo do
+registry, não na hora da remoção. Teste: `python3 scripts/test-registry-cleanup.py`, num contêiner
+`alpine` como o do job `componentes:registry-cleanup`.
 
 Os workflows do Actions continuam neste repositório para quem ainda chama `uses:` pelo GitHub.
 

@@ -107,7 +107,9 @@ Runners próprios: scripts em `infra/runner-vm/`, documentação em `docs/runner
 O job `segredos` tem teste próprio: `python3 scripts/test-secret-scan.py`, num contêiner
 `alpine` como o do job `componentes:segredos` (instala o gitleaks em `/usr/local/bin`). Os jobs do Trivy
 do `security-scan` também: `python3 scripts/test-security-scan.py`, no contêiner do job
-`componentes:seguranca` (instala o Trivy em `/usr/local/bin` e precisa de rede). O resto não
+`componentes:seguranca` (instala o Trivy em `/usr/local/bin` e precisa de rede). O componente
+`registry-cleanup` também: `python3 scripts/test-registry-cleanup.py` (PyYAML, curl e jq), contra
+uma API do registry simulada, como no job `componentes:registry-cleanup`. O resto não
 tem suíte: o `.yml` é o artefato. Valide pelo consumo real, com um PR num projeto
 consumidor apontando para a branch (`uses: evocode-ia/evocode-ci/.github/workflows/laravel-ci.yml@<branch>`)
 antes de mover a tag `v1` (`README.md`, *Qualidade*). Para `infra/runner-vm/`, depois de mudar o firewall, repita
