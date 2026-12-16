@@ -1,0 +1,201 @@
+# Limpeza do registry por prefixo — componente de CI/CD do GitLab.
+#
+# Guarda as N imagens mais novas (padrão 5) de cada prefixo (padrão `prod` e
+# `hml`) em cada repositório do registry do projeto, e apaga o resto. É a regra
+# de 15/12/2026: a `main` publica `prod-<7>`, a `develop` publica `hml-<7>`, e o
+# registry guarda as 5 mais novas de cada.
+#
+# Por que não a política de limpeza nativa: ela aplica o `keep_n` a uma lista só,
+# depois do filtro `name_regex`. Com `^(prod|hml)-` e 5, ficariam 5 no total, e
+# as `hml-`, mais frequentes, empurrariam a `prod-` em produção para fora.
+#
+# O que o job considera:
+#   - só tags no formato `<prefixo>-<7 hex>`, em todos os repositórios do
+#     projeto: `sha-`, `v*`, `latest` e as tags do `buildcache` (que seguem o
+#     `cache-scope`) não casam e ficam;
+#   - a ordem é a data de criação da imagem (`created_at` da API), com fuso;
+#     tag sem data fica, não ocupa vaga e aparece no resumo;
+#   - o job não sabe qual imagem está implantada: a que roda é uma das N mais
+#     novas, a não ser que N merges publiquem antes do deploy dela. Para
+#     segurar uma tag fora da conta, `preserve`;
+#   - `preserve` (regex) tira a tag da conta: ela fica e não ocupa vaga;
+#   - autenticação pelo `CI_JOB_TOKEN`, que a API do registry aceita para o
+#     próprio projeto. Quem dispara a pipeline precisa poder apagar tag do
+#     registry (Developer ou mais).
+#
+# Quando roda: no estágio `.post` de push em branch protegida (depois do
+# `publish-image`, só se ele passou) e em pipeline agendada ou manual. Em merge
+# request, nunca. O projeto troca as `rules` com um job de mesmo nome.
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/evocode-ia/plataforma/ci-templates/registry-cleanup@1.7.0
+#
+# Para ver o que sairia sem apagar, `dry-run: "true"`. A remoção da tag não
+# libera o disco na hora: o espaço volta na coleta de lixo do registry.
+spec:
+  inputs:
+    name:
+      description: Nome do job. Mude se o projeto já tem um job com este nome.
+      default: registry-cleanup
+    stage:
+      description: Estágio do job. O padrão `.post` existe em todo pipeline e roda depois de todos os outros.
+      default: .post
+    prefixes:
+      description: Prefixos das tags, separados por espaço. Cada um guarda as suas N mais novas.
+      default: prod hml
+    keep:
+      description: Quantas tags mais novas ficam, por prefixo e por repositório. Inteiro, pelo menos 1.
+      default: "5"
+    preserve:
+      description: Expressão regular (ERE) de tags que nunca saem e não ocupam vaga, como `^prod-abc1234$`. Vazio desliga.
+      default: ""
+    dry-run:
+      description: "`true` só lista o que sairia, sem apagar."
+      default: "false"
+      options: ["true", "false"]
+    image:
+      description: Imagem do job. Precisa de `apk` (ou já trazer curl e jq); a padrão é pública.
+      default: alpine:3.24.4
+---
+
+"$[[ inputs.name ]]":
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH
+  # Duas pipelines ao mesmo tempo apagariam as mesmas tags; uma espera a outra.
+  resource_group: registry-cleanup
+  interruptible: false
+  timeout: 15m
+  variables:
+    GIT_STRATEGY: none
+    LIMPEZA_PREFIXOS: $[[ inputs.prefixes ]]
+    LIMPEZA_MANTER: $[[ inputs.keep ]]
+    LIMPEZA_SIMULAR: $[[ inputs.dry-run ]]
+    # Sem expansão pelo GitLab: `$` é fim de linha na regex, não variável.
+    LIMPEZA_PRESERVAR:
+      value: $[[ inputs.preserve ]]
+      expand: false
+  script:
+    - |
+      set -eu
+      if ! command -v curl >/dev/null || ! command -v jq >/dev/null; then
+        apk add --no-cache curl jq >/dev/null
+      fi
+
+      set -f  # nenhum valor de entrada vira glob
+      # Só de 1 a 999, sem zero à esquerda: "010" seria octal na aritmética do sh
+      # e decimal no head, e um número enorme estoura o [ -lt ].
+      case "$LIMPEZA_MANTER" in
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
+        *) echo "keep precisa ser um inteiro de 1 a 999, sem zero à esquerda; veio '${LIMPEZA_MANTER}'."; exit 1 ;;
+      esac
+      prefixos=""
+      for prefixo in $LIMPEZA_PREFIXOS; do
+        case "$prefixo" in
+          *[!a-z0-9]*) echo "Prefixo inválido: '${prefixo}' (só letras minúsculas e números)."; exit 1 ;;
+        esac
+        case " $prefixos " in *" $prefixo "*) ;; *) prefixos="${prefixos} ${prefixo}" ;; esac
+      done
+      [ -n "$prefixos" ] || { echo "prefixes veio vazio."; exit 1; }
+      if [ -n "$LIMPEZA_PRESERVAR" ]; then
+        set +e; printf 'x\n' | grep -Eq -- "$LIMPEZA_PRESERVAR"; erro=$?; set -e
+        [ "$erro" -le 1 ] || { echo "preserve não é uma expressão regular válida: '${LIMPEZA_PRESERVAR}'."; exit 1; }
+      fi
+
+      base="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/registry/repositories"
+      corpo="$(mktemp)"; itens="$(mktemp)"
+
+      # GET com o token do job; a resposta vai para $corpo. Erro com o código HTTP legível.
+      pede() {
+        codigo="$(curl -sS --retry 3 -o "$corpo" -w '%{http_code}' -H "JOB-TOKEN: ${CI_JOB_TOKEN}" "$1")" || codigo=000
+        case "$codigo" in
+          200) return 0 ;;
+          401|403) echo "A API do registry recusou o token do job (HTTP ${codigo}) em $1. Quem dispara a pipeline precisa ser Developer ou mais no projeto." >&2; exit 1 ;;
+          *) echo "A API do registry respondeu HTTP ${codigo} em $1." >&2; exit 1 ;;
+        esac
+      }
+
+      # Lista paginada em $2, um item JSON por linha. Roda no shell principal
+      # (nunca dentro de $(...)), para o erro de `pede` encerrar o job.
+      # O teto de 100 páginas (10 mil itens) segura um laço sem fim se a API
+      # passar a ignorar o `page`.
+      lista() {
+        pagina=1; : > "$2"
+        while :; do
+          pede "$1?per_page=100&page=${pagina}"
+          jq -c '.[]' "$corpo" >> "$2"
+          [ "$(jq length "$corpo")" -lt 100 ] && break
+          if [ "$pagina" -ge 100 ]; then echo "Mais de 100 páginas em $1: parei sem apagar nada deste ponto em diante." >&2; exit 1; fi
+          pagina=$((pagina + 1))
+        done
+      }
+
+      # created_at ISO 8601, com fração e fuso opcionais, em segundos desde 1970.
+      epoca='def epoca: capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$") as $m
+        | ($m.d + "Z" | fromdateiso8601)
+        - (if $m.z == "Z" then 0 else ($m.z | gsub(":"; "")) as $z
+            | (if ($z | startswith("-")) then -1 else 1 end) * (($z[1:3] | tonumber) * 3600 + ($z[3:5] | tonumber) * 60) end);
+        (.created_at // "") | if . == "" then "" else (try epoca catch "") end'
+
+      apagadas=0; falhas=""; sem_data=""
+      lista "$base" "$itens"
+      repositorios="$(jq -r '"\(.id) \(.path)"' "$itens")"
+      [ -n "$repositorios" ] || { echo "O projeto não tem repositório no registry."; exit 0; }
+
+      while read -r id caminho; do
+        lista "${base}/${id}/tags" "$itens"
+        nomes="$(jq -r '.name' "$itens")"
+        for prefixo in $prefixos; do
+          candidatas="$(printf '%s\n' "$nomes" | grep -E "^${prefixo}-[0-9a-f]{7}\$" || true)"
+          if [ -n "$candidatas" ] && [ -n "$LIMPEZA_PRESERVAR" ]; then
+            for t in $(printf '%s\n' "$candidatas" | grep -E -- "$LIMPEZA_PRESERVAR" || true); do
+              echo "${caminho}:${t} — preservada (preserve)."
+            done
+            candidatas="$(printf '%s\n' "$candidatas" | grep -Ev -- "$LIMPEZA_PRESERVAR" || true)"
+          fi
+          [ -n "$candidatas" ] || continue
+
+          ordem=""
+          for t in $candidatas; do
+            pede "${base}/${id}/tags/${t}"
+            quando="$(jq -r "$epoca" "$corpo")"
+            if [ -z "$quando" ]; then echo "${caminho}:${t} — sem data de criação legível: fica."; sem_data="${sem_data} ${caminho}:${t}"; continue; fi
+            ordem="${ordem}${quando} ${t}
+      "
+          done
+          # Mais nova primeiro; empate pelo nome, para a ordem não variar entre execuções.
+          ordenadas="$(printf '%s' "$ordem" | sed '/^$/d' | sort -k1,1nr -k2,2r | cut -d' ' -f2)"
+          total="$(printf '%s\n' "$ordenadas" | sed '/^$/d' | wc -l | tr -d ' ')"
+          [ "$total" -gt 0 ] || continue
+          ficam="$(printf '%s\n' "$ordenadas" | sed '/^$/d' | head -n "$LIMPEZA_MANTER")"
+          saem="$(printf '%s\n' "$ordenadas" | sed '/^$/d' | tail -n +"$((LIMPEZA_MANTER + 1))")"
+          # Trava antes de apagar: as que ficam e as que saem somam o total, sem repetir.
+          n_ficam="$(printf '%s\n' "$ficam" | sed '/^$/d' | wc -l | tr -d ' ')"
+          n_saem="$(printf '%s\n' "$saem" | sed '/^$/d' | wc -l | tr -d ' ')"
+          n_unicas="$(printf '%s\n%s\n' "$ficam" "$saem" | sed '/^$/d' | sort -u | wc -l | tr -d ' ')"
+          if [ "$((n_ficam + n_saem))" -ne "$total" ] || [ "$n_unicas" -ne "$total" ] || [ "$n_ficam" -gt "$LIMPEZA_MANTER" ]; then
+            echo "${caminho} · ${prefixo}-: a divisão não fecha (${n_ficam} ficam, ${n_saem} saem, ${total} no total). Nada foi apagado aqui." >&2; exit 1
+          fi
+          echo "${caminho} · ${prefixo}-: ${total} tag(s); ficam as ${LIMPEZA_MANTER} mais novas."
+          for t in $ficam; do echo "  fica   ${t}"; done
+          for t in $saem; do
+            if [ "$LIMPEZA_SIMULAR" = "true" ]; then echo "  sairia ${t}"; continue; fi
+            codigo="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -X DELETE -H "JOB-TOKEN: ${CI_JOB_TOKEN}" "${base}/${id}/tags/${t}")" || codigo=000
+            case "$codigo" in
+              200|202|204) echo "  saiu   ${t}"; apagadas=$((apagadas + 1)) ;;
+              404) echo "  saiu   ${t} (já não existia)" ;;
+              *) echo "  ERRO   ${t}: HTTP ${codigo} (tag protegida ou sem permissão)"; falhas="${falhas} ${caminho}:${t}" ;;
+            esac
+          done
+        done
+      done <<EOF
+      $repositorios
+      EOF
+
+      if [ "$LIMPEZA_SIMULAR" = "true" ]; then echo "Simulação: nada foi apagado."; else echo "Tags apagadas: ${apagadas}."; fi
+      [ -z "$sem_data" ] || echo "ATENÇÃO: sem data, estas ficaram fora da conta e nunca saem por aqui:${sem_data}"
+      [ -z "$falhas" ] || { echo "Não saíram:${falhas}"; exit 1; }
