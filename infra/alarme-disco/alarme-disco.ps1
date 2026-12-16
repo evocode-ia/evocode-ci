@@ -1,8 +1,8 @@
 ﻿# Alarme de disco das máquinas de dev e CI da casa (Windows).
 # 75% = aviso, 85% = acionável: vira issue confidencial no engineering (gitlab.evocode.cloud), atribuída ao dono.
 # Roda a cada 15 min pela tarefa agendada "Alarme de disco" (SYSTEM). Uma issue aberta por máquina: comenta quando o
-# nível sobe ou desce e, acima de 85%, uma vez por dia; fecha quando o disco volta abaixo de 70%. Se a chamada à API
-# falha, o estado não avança e a próxima rodada tenta de novo.
+# nível sobe ou desce e, acima de 85%, uma vez por dia; volta a aviso abaixo de 80% e fecha quando o disco volta
+# abaixo de 70%. Se a chamada à API falha, o estado não avança e a próxima rodada tenta de novo.
 param(
   [string]$Maquina = 'win-evo-build-01',
   [string]$Unidade = 'C',
@@ -15,7 +15,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Aviso = 75; $Acao = 85; $Normal = 70
+$Aviso = 75; $Acao = 85; $Normal = 70; $AcaoSai = 80
 $cab = @{ 'PRIVATE-TOKEN' = (Get-Content $TokenArq -Raw).Trim() }
 $base = "$GitLab/projects/$Projeto/issues"
 
@@ -27,7 +27,8 @@ $d = Get-PSDrive $Unidade
 $total = $d.Used + $d.Free
 $pct = [int][math]::Ceiling(100 * $d.Used / $total)
 $resumo = '{0}: {1:N1} GB usados de {2:N1} GB, {3:N1} GB livres' -f $Unidade, ($d.Used / 1GB), ($total / 1GB), ($d.Free / 1GB)
-if ($pct -ge $Acao) { $nivel = $Acao } elseif ($pct -ge $Aviso) { $nivel = $Aviso }
+# Histerese: do acionável só sai abaixo de 80%; do aviso, só abaixo de 70%.
+if ($pct -ge $Acao -or ($pct -ge $AcaoSai -and $nivelAnt -eq $Acao)) { $nivel = $Acao } elseif ($pct -ge $Aviso) { $nivel = $Aviso }
 elseif ($pct -ge $Normal -and $nivelAnt -gt 0) { $nivel = $Aviso } else { $nivel = 0 }
 
 function Api($metodo, $url, $corpo) {
@@ -38,7 +39,7 @@ function Api($metodo, $url, $corpo) {
 }
 function Aberta { if (-not $script:iid) { return $false }; (Api GET "$base/$script:iid" $null).state -eq 'opened' }
 function Texto($rot) {
-  "{0}: ``{1}`` em **{2}%** (``{3}:``) às {4}.`n`n```````n{5}`n```````n`nAviso em 75%, acionável em 85%; a issue fecha sozinha abaixo de 70%.`n`n{6}" -f `
+  "{0}: ``{1}`` em **{2}%** (``{3}:``) às {4}.`n`n```````n{5}`n```````n`nAviso em 75%, acionável em 85% (volta a aviso abaixo de 80%); a issue fecha sozinha abaixo de 70%.`n`n{6}" -f `
     $rot, $Maquina, $pct, $Unidade, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $resumo, $Limpeza
 }
 function Abre($texto, $rotulos) {

@@ -8,10 +8,13 @@
 #   pressao (de hora em hora) acima de 70% de uso, apaga volumes de cache do runner, o parado há mais tempo
 #                   primeiro, até voltar a 60%, poupando os usados nas últimas 3 h.
 #
-# Volume de cache do runner = nome runner-*-cache-* E rótulo com.gitlab.gitlab-runner.managed=true. Nenhum volume
-# montado por container (rodando ou parado) sai. "Último uso" = o mais novo entre a criação do volume, o mtime de
-# qualquer entrada e o atime de arquivo (relatime atualiza o atime na leitura, uma vez por dia): pega também o cache
-# só restaurado.
+# Volume de cache do runner = nome runner-*-cache-* E rótulo com.gitlab.gitlab-runner.managed=true; qualquer outro
+# volume sem container só vai para o log. Nenhum volume montado por container (rodando ou parado) sai. "Último uso" =
+# o mais novo entre a criação do volume, o mtime de qualquer entrada e o atime de arquivo. Limite: com relatime, a
+# leitura só move o atime se ele for anterior ao mtime ou tiver mais de 24 h (com noatime, nunca). O cache só
+# restaurado conta para os 7 dias, mas não para as 3 h da pressão, que pode apagar um cache lido há pouco; o job
+# seguinte refaz o cache.
+# Uso do disco = partição do data-root do Docker, que é o que esta limpeza libera.
 set -uo pipefail
 MODO="${1:-diario}"
 DIAS_VOLUME="${DIAS_VOLUME:-7}"
@@ -22,13 +25,14 @@ PRESSAO_ALVO="${PRESSAO_ALVO:-60}"
 POUPA_HORAS="${POUPA_HORAS:-3}"
 LOG="${LOG:-/var/log/limpeza-runner-docker.log}"
 ROTULO=com.gitlab.gitlab-runner.managed=true
+DADOS="${DADOS:-$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)}"
 
 exec 9>/run/limpeza-runner-docker.lock
 flock -n 9 || exit 0
 
 reg() { printf '%s [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$MODO" "$*" >>"$LOG"; }
-uso() { df --output=pcent / | tail -1 | tr -dc 0-9; }
-disco() { df -h --output=size,used,avail,pcent / | tail -1 | tr -s ' '; }
+uso() { df --output=pcent "$DADOS" | tail -1 | tr -dc 0-9; }
+disco() { df -h --output=size,used,avail,pcent "$DADOS" | tail -1 | tr -s ' '; }
 cache_volumes() { docker volume ls -q --filter "label=$ROTULO" | grep -E '^runner-.*-cache-'; }
 em_uso() { [[ -n $(docker ps -aq --filter "volume=$1") ]]; }
 # A criação conta como uso: volume que um job acabou de criar ainda não tem container e o cache restaurado nele
@@ -84,8 +88,8 @@ diario() {
     apaga_volume "$v" "sem uso desde $(date -d "@$u" '+%Y-%m-%d')" && n=$((n + 1))
   done < <(candidatos)
   reg "volumes de cache sem uso há ${DIAS_VOLUME} dias: $n apagados"
-  # Fora do padrão: só listar. Sai com confirmação humana.
-  for v in $(docker volume ls -q | grep -vE '^runner-.*-cache-'); do
+  # Fora do padrão (nome ou rótulo): só listar. Sai com confirmação humana.
+  for v in $(docker volume ls -q | grep -vxF -f <(cache_volumes)); do
     em_uso "$v" && continue
     reg "fora do padrão, sem container: $v ($(tamanho "$v"), criado $(docker volume inspect -f '{{.CreatedAt}}' "$v" | cut -c1-16)) — decisão humana"
   done
